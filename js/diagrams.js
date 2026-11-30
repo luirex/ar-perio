@@ -59,7 +59,7 @@ function DiagramPeriodontium() {
 
 function DiagramProbe() {
   const C = DIAGRAM_COLORS;
-  const bands = [1, 2, 3, 5, 7, 8, 10];
+  const bands = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
   return `<svg viewBox="0 0 640 400" class="w-full" role="img" aria-label="Sonda periodontal">
     <rect width="640" height="400" rx="12" fill="#fbfefd"/>
     <g transform="rotate(18 320 200)">
@@ -84,8 +84,8 @@ function DiagramProbe() {
       <text x="120" y="-16" text-anchor="middle" font-size="12" font-weight="700" fill="${C.label}">Detalle de la hoja calibrada</text>
     </g>
     <g transform="translate(500, 60)">
-      <text font-size="12" font-weight="700" fill="${C.label}">Sonda tipo Williams</text>
-      <text y="18" font-size="11" fill="${C.label}">Bandas en 1 · 2 · 3 · 5 · 7 · 8 · 10 mm</text>
+      <text font-size="12" font-weight="700" fill="${C.label}">Sonda Carolina del Norte (UNC-15)</text>
+      <text y="18" font-size="11" fill="${C.label}">Marca en cada mm · negras en 5 · 10 · 15 mm</text>
       <text y="34" font-size="11" fill="${C.label}">Fuerza de trabajo ≈ 0.25 N</text>
     </g>
   </svg>`;

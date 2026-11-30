@@ -85,7 +85,7 @@ const App = {
 
   paintNav() {
     const items = [{ id: "home", label: "Inicio" },
-      ...MODULE_CARDS.map((m) => ({ id: m.id, label: NAV_SHORT[m.title] || m.title }))];
+      ...MODULE_CARDS.filter((m) => m.id !== "docente" || Session.isTeacher()).map((m) => ({ id: m.id, label: NAV_SHORT[m.title] || m.title }))];
     const teacher = Session.isTeacher();
     const acc = Session.student();
     const nav = $("#topnav-inner");
@@ -107,7 +107,7 @@ const App = {
           : acc
             ? `<span class="badge student" title="Sesión de ${esc(acc.name)}">${icon("user", 13)} <span class="hide-sm">${esc(acc.name.length > 16 ? acc.name.split(" ")[0] : acc.name)}</span></span>
                <button class="btn small ghost" id="nav-logout" title="Cerrar sesión de estudiante">${icon("log-out", 14)}<span class="hide-sm">Salir</span></button>`
-            : `<button class="btn small ghost" id="nav-teacher" title="Acceso docente">${icon("lock", 14)}<span class="hide-sm">Docente</span></button>`}
+            : `${Accounts.count() > 0 || (window.FB && FB.enabled) ? `<button class="btn small outline" id="nav-login" title="Entrar o crear cuenta">${icon("user", 14)}<span class="hide-sm">Entrar</span></button>` : ""}`}
         <button class="btn small outline icon-only burger" id="nav-burger" aria-label="Abrir menú">${icon("menu", 18)}</button>
       </div>`;
   },
@@ -168,6 +168,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("#topnav-inner").addEventListener("click", (e) => {
     const link = e.target.closest("[data-nav]");
     if (link) { e.preventDefault(); App.setModule(link.dataset.nav); return; }
+    if (e.target.closest("#nav-login")) { showLoginGate(); return; }
     if (e.target.closest("#nav-teacher")) { App.setModule("docente"); return; }
     if (e.target.closest("#nav-logout")) {
       const wasTeacher = Session.isTeacher();
@@ -184,7 +185,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     if (e.target.closest("#nav-burger")) {
       const items = [{ id: "home", label: "Inicio" },
-        ...MODULE_CARDS.map((m) => ({ id: m.id, label: NAV_SHORT[m.title] || m.title }))];
+        ...MODULE_CARDS.filter((m) => m.id !== "docente" || Session.isTeacher()).map((m) => ({ id: m.id, label: NAV_SHORT[m.title] || m.title }))];
       App.openMobileMenu(items);
     }
   });

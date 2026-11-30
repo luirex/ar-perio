@@ -470,7 +470,8 @@ hr.sep { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
 .hud-gauge {
   position: relative; width: 24px; height: 158px; border-radius: 8px; overflow: hidden;
   border: 1px solid var(--border);
-  background: linear-gradient(180deg, #b8e2d5 0%, #cdeacb 22%, #f4e9c4 42%, #f2cfa0 62%, #ecabab 100%);
+  /* Escala 12→0 mm (arriba→abajo): ≥8 rojo · 5–7 naranja · 4 amarillo · 1–3 verde */
+  background: linear-gradient(180deg, #ec8080 0%, #ec8080 32%, #f0a868 35%, #f0a868 56%, #f2d675 59%, #f2d675 65%, #a3e0b6 74%, #a3e0b6 100%);
   flex-shrink: 0;
 }
 .hud-marker { position: absolute; left: 0; width: 100%; height: 2.5px; background: #12211d; box-shadow: 0 0 4px rgba(0, 0, 0, 0.5); bottom: 0; transition: bottom 0.08s linear; }
@@ -478,7 +479,8 @@ hr.sep { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
 .hud-scale span { text-align: center; font-size: 8px; color: #4d615c; font-weight: 700; }
 .hud-gaugelegend { flex: 1; font-size: 11px; color: var(--muted); line-height: 1.5; }
 .hud-gaugelegend ul { list-style: none; padding: 0; margin: 7px 0; display: flex; flex-direction: column; gap: 3px; }
-.hud-gaugelegend li { display: flex; align-items: center; gap: 7px; }
+.hud-gaugelegend li { display: flex; align-items: flex-start; gap: 7px; }
+.hud-gaugelegend li .dot { flex-shrink: 0; margin-top: 3px; }
 .dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 .dot.g1 { background: #a3e0b6; } .dot.g2 { background: #f2d675; }
 .dot.g3 { background: #f0a868; } .dot.g4 { background: #ec8080; }
@@ -1317,3 +1319,50 @@ hr.sep { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
   .pf-print-head b { font-size: 14px; color: #0d7a6e; }
   .pf-print-head span { font-size: 11px; color: #444; }
 }
+
+/* ===== Registro de estudiantes + solicitudes ===== */
+.lg-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.lg-done { color: var(--primary); text-align: center; margin: 8px 0; }
+.lg-link.strong { font-weight: 700; color: var(--primary); }
+.req-card { border-color: rgba(217, 154, 23, 0.55); background: linear-gradient(180deg, #fffaf0, #fff 70%); }
+.req-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border); flex-wrap: wrap; }
+.req-row .acc-info { flex: 1; min-width: 150px; }
+
+/* ===== Casos por etapas ===== */
+.cs-top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 8px; }
+.cs-steps { display: flex; align-items: center; gap: 0; flex: 1; justify-content: flex-end; }
+.cs-dot { width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700; background: var(--bg-soft); color: var(--muted); border: 1.5px solid var(--border); }
+.cs-dot.cur { background: var(--primary); border-color: var(--primary); color: #fff; }
+.cs-dot.done { background: var(--primary-soft); border-color: var(--primary); color: var(--primary); }
+.cs-line { width: 18px; height: 2px; background: var(--border); }
+.cs-text p { font-size: 14px; line-height: 1.7; margin: 8px 0; }
+.cs-gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-top: 14px; }
+.cs-fig { margin: 0; }
+.cs-fig img { width: 100%; max-height: 380px; object-fit: contain; background: #f4f7f6; }
+.cs-fig.radio { background: #0b0f0e; }
+.cs-fig.radio img { background: #0b0f0e; }
+.cs-fig.radio figcaption { color: #c9d6d2; background: #101715; border-top-color: #223; }
+.cs-nav { margin-top: 4px; }
+.cs-summary { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.cs-sum-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13.5px; }
+.cs-stage { border: 1px solid var(--border); border-radius: 14px; padding: 14px; margin-bottom: 16px; display: flex; flex-direction: column; gap: 10px; background: #fbfefd; }
+.cs-stage-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cs-stage-head .input { flex: 1; min-width: 180px; font-weight: 600; }
+.ce-mini { font-size: 12.5px; font-weight: 700; display: flex; align-items: center; gap: 6px; margin: 6px 0 0; color: var(--muted); }
+.cs-imgs { display: flex; flex-direction: column; gap: 8px; }
+.cs-img-row { display: grid; grid-template-columns: 74px 1fr 160px auto; gap: 9px; align-items: center; }
+.cs-img-row img { width: 74px; height: 56px; object-fit: cover; border-radius: 7px; border: 1px solid var(--border); cursor: zoom-in; }
+.cs-3d-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
+.ce-art-preview img { width: 100%; max-width: 330px; height: auto; border-radius: 9px; border: 1px solid var(--border); display: block; }
+@media (max-width: 720px) {
+  .cs-img-row { grid-template-columns: 56px 1fr; }
+  .cs-img-row .select, .cs-img-row .btn { grid-column: 2; }
+  .lg-row2 { grid-template-columns: 1fr; }
+}
+
+/* ===== Clases y docentes ===== */
+.ctx-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 9px 14px; margin: 0 0 14px;
+  background: var(--primary-soft, #e4f3f0); border: 1px solid rgba(13, 122, 110, 0.25); border-radius: 12px; font-size: 13px; }
+.ctx-bar > span:first-child { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.ctx-bar .hint { margin: 0; }

@@ -7,7 +7,7 @@ const AP_ACCENTS = {
 function renderDashboard(root) {
   const stats = computeStats(Student.data);
   const acc = Session.student();
-  const modules = MODULE_CARDS.map((m) => {
+  const modules = MODULE_CARDS.filter((m) => m.id !== "docente" || Session.isTeacher()).map((m) => {
     const locked = m.id === "docente" && !Session.isTeacher();
     return `<a class="module-card ${AP_ACCENTS[m.accent]}" href="#${m.id}">
       <div class="mc-top">

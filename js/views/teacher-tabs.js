@@ -1017,6 +1017,28 @@ function teacherStudentsTab(body, repaint) {
       $("#acc-pass", body).value = words[Math.floor(Math.random() * words.length)] + (10 + Math.floor(Math.random() * 90));
       return;
     }
+    const ap = e.target.closest("[data-approve]");
+    if (ap) {
+      ap.disabled = true;
+      Accounts.approve(ap.dataset.approve).then((r) => {
+        if (r.error) { toast({ title: "No se pudo aceptar", description: r.error, variant: "destructive" }); ap.disabled = false; return; }
+        toast({ title: "Acceso concedido", description: `${r.acc.name} ya puede entrar con «${r.acc.username}».` });
+        paint();
+      });
+      return;
+    }
+    const rj = e.target.closest("[data-reject]");
+    if (rj) {
+      const rq = Accounts.pending().find((x) => x.uid === rj.dataset.reject);
+      if (rq && confirm(`¿Rechazar la solicitud de ${rq.name} (@${rq.username})?`)) {
+        Accounts.reject(rq.uid).then((r) => {
+          if (r.error) toast({ title: "No se pudo rechazar", description: r.error, variant: "destructive" });
+          else toast({ title: "Solicitud rechazada" });
+          paint();
+        });
+      }
+      return;
+    }
     const det = e.target.closest("[data-detail]");
     if (det) {
       const acc = Accounts.byId(det.dataset.detail);
@@ -1040,11 +1062,24 @@ function teacherStudentsTab(body, repaint) {
       }
     }
   });
+  body.addEventListener("change", (e) => {
+    const sel = e.target.closest("[data-assign]");
+    if (!sel) return;
+    const acc = Accounts.byId(sel.dataset.assign);
+    if (!acc) return;
+    FB.assignStudentClass(acc, sel.value).then((r) => {
+      if (r.error) { toast({ title: "No se pudo cambiar la clase", description: r.error, variant: "destructive" }); return; }
+      acc.classId = sel.value;
+      toast({ title: "Clase actualizada", description: `${acc.name} → ${FB.className(sel.value)}` });
+      paint();
+    });
+  });
   body.addEventListener("submit", async (e) => {
     const f = e.target.closest("#acc-form");
     if (!f || e.type !== "submit") return;
     e.preventDefault();
     const r = await Accounts.add({
+      classId: $("#acc-class", body)?.value || "",
       name: $("#acc-name", body).value,
       username: $("#acc-user", body).value,
       password: $("#acc-pass", body).value,
@@ -1065,6 +1100,10 @@ function teacherStudentsTab(body, repaint) {
           cuenta, su progreso (mediciones, quizzes, lecturas y periodontograma) queda separado
           del resto de perfiles de este navegador.</p>
           <form id="acc-form">
+            ${_secure() && FB.admin ? `<label class="field"><span>Clase</span>
+              <select class="select" id="acc-class"><option value="">Elige la clase…</option>
+                ${FB.classes.map((c) => `<option value="${esc(c.id)}" ${FB.ctx === c.id ? "selected" : ""}>${esc(c.teacher ? c.teacher + " · " + c.name : c.name)}</option>`).join("")}
+              </select></label>` : ""}
             <label class="field"><span>Nombre completo</span>
               <input class="input" id="acc-name" placeholder="p. ej. Ana Torres" maxlength="60"></label>
             <label class="field"><span>Usuario</span>
@@ -1078,7 +1117,7 @@ function teacherStudentsTab(body, repaint) {
             <button class="btn primary block" type="submit">${icon("user-plus", 15)} Crear cuenta</button>
           </form>
         </div>
-        <div class="card pad">
+        ${_secure() && !FB.admin ? "" : `<div class="card pad">
           <h3 class="card-title">${icon("shield", 15)} Acceso a la plataforma</h3>
           <div class="acc-toggle-row">
             <div>
@@ -1088,11 +1127,36 @@ function teacherStudentsTab(body, repaint) {
             </div>
             <span id="acc-req-host"></span>
           </div>
+          <div class="acc-toggle-row mt">
+            <div>
+              <p class="strong small">Permitir que los estudiantes creen su cuenta</p>
+              <p class="hint">Muestra «Crear cuenta» en la pantalla de acceso. Piden nombre, apellido,
+              usuario y contraseña, y entran solo cuando tú aceptas su solicitud aquí en «Estudiantes».</p>
+            </div>
+            <span id="acc-reg-host"></span>
+          </div>
           <p class="hint mt">Con cuentas creadas y la opción desactivada, los estudiantes pueden
           elegir entre entrar con su cuenta o continuar como invitados.</p>
-        </div>
+        </div>`}
       </div>
       <div>
+        ${Accounts.pending().length ? `
+        <div class="card pad mb req-card">
+          <h3 class="card-title">${icon("user-plus", 15)} Solicitudes de acceso (${Accounts.pending().length})</h3>
+          <p class="hint mb">Estos estudiantes crearon su usuario y esperan tu aprobación para entrar.</p>
+          ${Accounts.pending().map((r) => `
+          <div class="req-row">
+            <div class="acc-avatar">${esc((r.name || "?").trim().charAt(0).toUpperCase())}</div>
+            <div class="acc-info">
+              <div class="acc-name-line"><b>${esc(r.name)}</b><span class="hint">@${esc(r.username)}</span></div>
+              <p class="hint acc-meta">Solicitada el ${accDate(r.at)}${_secure() && FB.admin ? " · " + esc(FB.className(r.classId)) : ""}</p>
+            </div>
+            <div class="btn-row">
+              <button class="btn small primary" data-approve="${esc(r.uid)}">${icon("check-circle", 13)} Aceptar</button>
+              <button class="btn small ghost danger-text" data-reject="${esc(r.uid)}">${icon("x", 13)} Rechazar</button>
+            </div>
+          </div>`).join("")}
+        </div>` : ""}
         ${list.length === 0 ? `
         <div class="card pad dashed"><p class="hint">Todavía no hay cuentas de estudiantes. Crea la primera
         con el formulario de la izquierda: define un nombre, un usuario y una contraseña, y el
@@ -1110,7 +1174,7 @@ function teacherStudentsTab(body, repaint) {
                   <div class="acc-avatar">${esc(accInitial(a))}</div>
                   <div class="acc-info">
                     <div class="acc-name-line"><b>${esc(a.name)}</b><span class="hint">@${esc(a.username)}</span></div>
-                    <p class="hint acc-meta">Creada el ${accDate(a.at)} · Último acceso: ${a.lastLogin ? accDate(a.lastLogin) : "nunca"}</p>
+                    <p class="hint acc-meta">${_secure() ? `<span class="badge outline">${icon("users", 11)} ${esc(FB.className(a.classId))}</span> · ` : ""}Creada el ${accDate(a.at)} · Último acceso: ${a.lastLogin ? accDate(a.lastLogin) : "nunca"}</p>
                     <div class="badge-row">
                       <span class="badge subtle">${icon("book-open", 12)} Temas ${s.readTopics.length}/${total}</span>
                       <span class="badge subtle">${icon("list-checks", 12)} Quizzes ${s.quizResults.length}${st.quizAcc !== null ? " · " + Math.round(st.quizAcc * 100) + "%" : ""}</span>
@@ -1122,6 +1186,10 @@ function teacherStudentsTab(body, repaint) {
                 </div>
                 <div class="btn-row">
                   <button class="btn small outline" data-detail="${a.id}">${icon("line-chart", 13)} Ver progreso</button>
+                  ${_secure() && FB.admin ? `<select class="select small-sel" data-assign="${a.id}" title="Cambiar de clase">
+                    <option value="">Sin clase</option>
+                    ${FB.classes.map((c) => `<option value="${esc(c.id)}" ${a.classId === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}
+                  </select>` : ""}
                   <button class="btn small outline" data-pass="${a.id}">${icon("key", 13)} Contraseña</button>
                   <button class="btn small ghost danger-text" data-delacc="${a.id}" title="Eliminar cuenta">${icon("trash", 13)}</button>
                 </div>
@@ -1138,9 +1206,15 @@ function teacherStudentsTab(body, repaint) {
       Accounts.setRequireLogin(v);
       toast({ title: v ? "Inicio de sesión obligatorio" : "Modo invitado permitido", description: v ? "Los estudiantes deberán entrar con su cuenta." : "Los estudiantes podrán entrar sin cuenta." });
     }));
+    $("#acc-reg-host", body)?.appendChild(switchEl(Accounts.allowRegistration(), (v) => {
+      Accounts.setAllowRegistration(v);
+      toast({ title: v ? "Registro de estudiantes activado" : "Registro de estudiantes desactivado" });
+    }));
     $("#acc-name", body)?.focus();
   };
   paint();
+  // Llegan solicitudes nuevas → repinta (la pestaña se descarta al cambiar de pestaña)
+  const offReq = Bus.on("requests", () => { if (!body.isConnected) offReq(); else paint(); });
 }
 
 /** Modal: cambiar la contraseña de una cuenta. */
@@ -1230,6 +1304,20 @@ function openAccDetailModal(acc) {
           <tbody>${rows || '<tr><td colspan="5" class="center muted">Sin mediciones registradas.</td></tr>'}</tbody>
         </table></div>
       </div>
+    </div>
+    <div class="card pad mt">
+      <h3 class="card-title">${icon("stethoscope", 15)} Casos clínicos resueltos (${s.caseResults.length})</h3>
+      ${s.caseResults.length === 0 ? '<p class="hint">Aún no ha resuelto casos.</p>' : `
+      <div class="table-wrap scroll"><table class="table">
+        <thead><tr><th>Caso</th><th>Nota</th><th>Fecha</th><th>Preguntas falladas</th></tr></thead>
+        <tbody>${[...s.caseResults].reverse().slice(0, 15).map((r) => {
+          const cc = allCases().find((x) => x.id === r.caseId);
+          const bad = (r.answers || []).filter((a) => !a.ok).map((a) => esc(a.q || "")).join("<br>");
+          return `<tr><td>${esc(cc ? cc.title : r.caseId)}</td><td class="num">${r.score}/${r.maxScore}</td>
+            <td class="hint">${new Date(r.at).toLocaleString("es", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}</td>
+            <td class="hint small">${bad || "—"}</td></tr>`;
+        }).join("")}</tbody>
+      </table></div>`}
     </div>
   </div>`, { wide: true });
 }

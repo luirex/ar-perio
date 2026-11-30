@@ -1,0 +1,186 @@
+rules_version = '2';
+
+/* ============================================================
+   AR PERIO · Reglas de seguridad de Firestore (multi-docente)
+
+   Roles (Firebase Auth, correo/contraseña):
+     · ADMINISTRADOR → existe  teachers/{uid}     (se crea a mano en la consola)
+                       acceso completo.
+     · DOCENTE       → existe  instructors/{uid} = { name, email, classId }  (lo crea el administrador)
+                       solo ve a los estudiantes y el contenido de SU clase.
+     · ESTUDIANTE    → existe  links/{uid} = { studentId, classId }  (lo crea el docente/administrador)
+                       solo ve el contenido de su clase y su propio progreso.
+     · Invitado      → solo el contenido integrado en la app.
+
+   Colecciones:
+     classes/*        { name, teacher, at }  lectura pública (para elegir docente); escribe el administrador.
+     instructors/*    docentes. Escribe el administrador; cada docente lee el suyo.
+     shared/*         contenido por clase (campo cls). Lo lee su clase; lo escribe su docente/administrador.
+     progress/*       progreso del estudiante (campos sid, cls).
+     students/*       ficha (campo classId).
+     usernames/*      usuario → correo interno. Solo get.
+     links/*          uid de Auth → { studentId, classId }.
+     requests/*       solicitudes de cuenta (campo classId). Reservations: reserva del usuario.
+     public/config    { hasAccounts, requireLogin, allowRegistration } (lectura pública, escribe el administrador).
+   ============================================================ */
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+    function isAdmin() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/teachers/$(request.auth.uid));
+    }
+    function isInstructor() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/instructors/$(request.auth.uid));
+    }
+    function instrClass() {
+      return get(/databases/$(database)/documents/instructors/$(request.auth.uid)).data.classId;
+    }
+    function isStudent() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/links/$(request.auth.uid));
+    }
+    function mySid() {
+      return get(/databases/$(database)/documents/links/$(request.auth.uid)).data.studentId;
+    }
+    function myClass() {
+      return get(/databases/$(database)/documents/links/$(request.auth.uid)).data.get('classId', '');
+    }
+
+    // Escritura válida de un trozo de progreso por parte de su dueño
+    function ownProgressWrite(docId) {
+      let sid = mySid();
+      let d = request.resource.data;
+      return d.sid == sid
+        && d.cls == myClass()
+        && d.keys().hasOnly(['key', 'i', 'n', 'ts', 'data', 'sid', 'cls'])
+        && d.key in ['student:' + sid, 'perio:' + sid]
+        && docId.matches('(student|perio)~' + sid + '__[0-9]+')
+        && d.data is string
+        && d.data.size() <= 300000
+        && (resource == null || resource.data.sid == sid);
+    }
+
+    match /teachers/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    match /instructors/{uid} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow write: if isAdmin();
+    }
+
+    match /classes/{cid} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /public/{doc} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /usernames/{name} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if isAdmin()
+        || (isInstructor() && request.resource.data.keys().hasOnly(['email', 'sid']));
+      allow update: if isAdmin()
+        || (isInstructor()
+            && get(/databases/$(database)/documents/students/$(resource.data.sid)).data.classId == instrClass()
+            && request.resource.data.sid == resource.data.sid);
+      allow delete: if isAdmin()
+        || (isInstructor()
+            && get(/databases/$(database)/documents/students/$(resource.data.sid)).data.classId == instrClass());
+    }
+
+    match /links/{uid} {
+      allow read: if isAdmin()
+        || (signedIn() && request.auth.uid == uid)
+        || (isInstructor() && resource.data.classId == instrClass());
+      allow create: if isAdmin()
+        || (isInstructor()
+            && request.resource.data.classId == instrClass()
+            && request.resource.data.keys().hasOnly(['studentId', 'classId']));
+      allow update: if isAdmin();
+      allow delete: if isAdmin()
+        || (isInstructor() && resource.data.classId == instrClass());
+    }
+
+    match /students/{sid} {
+      allow read: if isAdmin()
+        || (isStudent() && mySid() == sid)
+        || (isInstructor() && resource.data.classId == instrClass());
+      allow create: if isAdmin()
+        || (isInstructor() && request.resource.data.classId == instrClass());
+      allow delete: if isAdmin()
+        || (isInstructor() && resource.data.classId == instrClass());
+      allow update: if isAdmin()
+        || (isInstructor() && resource.data.classId == instrClass()
+            && request.resource.data.classId == resource.data.classId)
+        || (isStudent() && mySid() == sid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastLogin']));
+    }
+
+    // Reserva del nombre de usuario mientras la solicitud está pendiente
+    match /reservations/{key} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid
+        && key.matches('^[a-z0-9._-]{3,20}$');
+      allow update: if false;
+      allow delete: if isAdmin() || isInstructor();
+    }
+
+    // Solicitudes de cuenta: las crea el solicitante; las gestiona el docente de esa clase o el administrador
+    match /requests/{uid} {
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['firstName', 'lastName', 'name', 'username', 'usernameKey', 'classId', 'email', 'at', 'status'])
+        && request.resource.data.status == 'pending'
+        && request.resource.data.firstName is string && request.resource.data.firstName.size() <= 40
+        && request.resource.data.lastName is string && request.resource.data.lastName.size() <= 40
+        && request.resource.data.name is string && request.resource.data.name.size() <= 90
+        && request.resource.data.username is string && request.resource.data.username.size() <= 20
+        && request.resource.data.usernameKey is string
+        && request.resource.data.classId is string
+        && exists(/databases/$(database)/documents/classes/$(request.resource.data.classId))
+        && getAfter(/databases/$(database)/documents/reservations/$(request.resource.data.usernameKey)).data.uid == uid;
+      allow read, delete: if isAdmin()
+        || (isInstructor() && resource.data.classId == instrClass());
+      allow update: if false;
+    }
+
+    // Contenido por clase (casos, radiografías, temas propios…)
+    match /shared/{docId} {
+      allow read: if isAdmin()
+        || (isInstructor() && resource.data.cls == instrClass())
+        || (isStudent() && resource.data.cls == myClass());
+      allow create, update: if isAdmin()
+        || (isInstructor() && request.resource.data.cls == instrClass()
+            && (resource == null || resource.data.cls == instrClass()));
+      allow delete: if isAdmin()
+        || (isInstructor() && resource.data.cls == instrClass());
+    }
+
+    match /progress/{docId} {
+      allow read: if isAdmin()
+        || (isStudent() && resource.data.sid == mySid())
+        || (isInstructor() && resource.data.cls == instrClass());
+      allow create, update: if isAdmin()
+        || (isStudent() && ownProgressWrite(docId));
+      allow delete: if isAdmin()
+        || (isStudent() && resource.data.sid == mySid())
+        || (isInstructor() && resource.data.cls == instrClass());
+    }
+
+    // Todo lo demás queda denegado.
+  }
+}

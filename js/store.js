@@ -92,7 +92,7 @@ const Accounts = {
     return this.all().find((a) => a.username.toLowerCase() === q) ?? null;
   },
   byId(id) { return this.all().find((a) => a.id === id) ?? null; },
-  async add({ username, password, name }) {
+  async add({ username, password, name, classId }) {
     const user = String(username ?? "").trim();
     const nombre = String(name ?? "").trim();
     if (nombre.length < 2) return { error: "Escribe el nombre del estudiante." };
@@ -101,7 +101,7 @@ const Accounts = {
     const minPw = _secure() ? 6 : 4;   // Firebase Auth exige 6 como mínimo
     if (String(password ?? "").length < minPw) return { error: `La contraseña debe tener al menos ${minPw} caracteres.` };
     if (_secure()) {
-      const r = await FB.createStudent({ username: user, name: nombre, password: String(password) });
+      const r = await FB.createStudent({ username: user, name: nombre, password: String(password), classId });
       if (r.error) return r;
       if (!this.byId(r.acc.id)) { this.data.list = [...this.all(), r.acc]; this.save(); }
       return { acc: r.acc };
@@ -155,6 +155,59 @@ const Accounts = {
     acc.lastLogin = Date.now();
     this.save();
     return acc;
+  },
+  /* ---- Solicitudes de cuenta (el estudiante se registra; el docente aprueba) ---- */
+  allowRegistration() { return this.data.allowRegistration !== false; },
+  setAllowRegistration(v) {
+    this.data.allowRegistration = !!v;
+    this.save();
+    if (_secure()) FB.setPublicConfig({ allowRegistration: !!v });
+  },
+  pending() { return _secure() ? (window.FB.requests || []) : (this.data.requests ?? []); },
+  async register({ firstName, lastName, username, password, classId }) {
+    const f = String(firstName ?? "").trim(), l = String(lastName ?? "").trim();
+    const user = String(username ?? "").trim();
+    if (f.length < 2) return { error: "Escribe tu nombre." };
+    if (l.length < 2) return { error: "Escribe tu apellido." };
+    if (!/^[a-zA-Z0-9._-]{3,20}$/.test(user)) return { error: "El usuario debe tener 3-20 caracteres (letras, números, . _ -)." };
+    const minPw = _secure() ? 6 : 4;
+    if (String(password ?? "").length < minPw) return { error: `La contraseña debe tener al menos ${minPw} caracteres.` };
+    if (_secure()) {
+      if (!classId) return { error: "Elige a tu docente." };
+      return FB.registerStudent({ firstName: f, lastName: l, username: user, password: String(password), classId });
+    }
+    const key = user.toLowerCase();
+    if (this.byUsername(user) || this.pending().some((r) => r.usernameKey === key)) return { error: "Ese usuario ya existe. Elige otro." };
+    this.data.requests = [...(this.data.requests ?? []), {
+      uid: "rq-" + rid(), firstName: f, lastName: l, name: `${f} ${l}`, username: user, usernameKey: key,
+      passHash: await hashPass(password), at: Date.now(), status: "pending",
+    }];
+    this.save();
+    return { ok: true };
+  },
+  async approve(uid) {
+    const rq = this.pending().find((r) => r.uid === uid);
+    if (!rq) return { error: "Solicitud no encontrada." };
+    if (_secure()) {
+      const r = await FB.approveRequest(rq);
+      if (r.error) return r;
+      if (!this.byId(r.acc.id)) { this.data.list = [...this.all(), r.acc]; this.save(); }
+      return r;
+    }
+    if (this.byUsername(rq.username)) return { error: "Ese usuario ya existe entre las cuentas del curso." };
+    const acc = { id: "sa-" + rid(), username: rq.username, name: rq.name, passHash: rq.passHash, at: Date.now(), lastLogin: null };
+    this.data.list = [...this.all(), acc];
+    this.data.requests = (this.data.requests ?? []).filter((r) => r.uid !== uid);
+    this.save();
+    return { acc };
+  },
+  async reject(uid) {
+    const rq = this.pending().find((r) => r.uid === uid);
+    if (!rq) return { error: "Solicitud no encontrada." };
+    if (_secure()) return FB.rejectRequest(rq);
+    this.data.requests = (this.data.requests ?? []).filter((r) => r.uid !== uid);
+    this.save();
+    return { ok: true };
   },
   setRequireLogin(v) {
     this.data.requireLogin = !!v;

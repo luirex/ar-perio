@@ -45,6 +45,9 @@ class ProbingController {
         this.lastEmit = 0;
         this.lastState = null;
         this.floorContactLatch = false;
+        this.pushAccum = 0;
+        this.shake = 0;
+        this.lastHaptic = 0;
         this._p = new THREE.Vector3();
         this._p2 = new THREE.Vector3();
         this._dir = new THREE.Vector3();
@@ -109,9 +112,22 @@ class ProbingController {
                 radialDir(this.theta, this._rad);
                 this._tan.set(this._rad.z, 0, -this._rad.x);
                 const rTip = Math.max(1.5, Math.hypot(this.probe.group.position.x, this.probe.group.position.z));
-                const dTheta = (delta.dot(this._tan) / rTip) * 1.15;
+                const fl = this.floorArcCache || 0;
+                const depthRatio = fl > 0.3 ? THREE.MathUtils.clamp(this.s / fl, 0, 1) : 0;
+                // Resistencia tisular: el movimiento lateral dentro del surco cuesta más
+                const dTheta = (delta.dot(this._tan) / rTip) * 1.15 * (1 - 0.45 * depthRatio);
                 this.insertionDir(this.theta, this.s, this._e3);
-                const ds = delta.dot(this._e3) * 1.15; // arrastre apical = inserción
+                let ds = delta.dot(this._e3) * 1.15; // arrastre apical = inserción
+                if (ds > 0 && fl > 0.3) {
+                    // Resistencia progresiva: cuanto más profundo, menos avanza la sonda
+                    // (epitelio de unión); en el fondo casi no cede.
+                    if (this.s >= fl - 0.02)
+                        this.pushAccum += ds; // presión acumulada contra el fondo
+                    ds *= Math.max(0.12, 1 - 0.8 * Math.pow(depthRatio, 1.6));
+                }
+                else if (ds < 0) {
+                    this.pushAccum = 0;
+                }
                 this.theta = this.theta + dTheta;
                 this.s = this.s + ds;
             }
@@ -206,6 +222,31 @@ class ProbingController {
         this.bledThisInsertion = false;
         this.overpressureLatched = false;
         this.floorContactLatch = false;
+        this.pushAccum = 0;
+    }
+    /** Gira la sonda sobre su eje para que el codo/mango apunte hacia afuera del diente. */
+    twistBend(q, up, radial) {
+        this._tw1 = this._tw1 || new THREE.Vector3();
+        this._tw2 = this._tw2 || new THREE.Vector3();
+        this._twM = this._twM || new THREE.Matrix4();
+        const z = this._tw1.copy(radial).addScaledVector(up, -radial.dot(up));
+        if (z.lengthSq() < 1e-6)
+            return;
+        z.normalize();
+        const x = this._tw2.crossVectors(up, z).normalize();
+        this._twM.makeBasis(x, up, z);
+        q.setFromRotationMatrix(this._twM);
+    }
+    haptic(pattern, minGap = 0) {
+        const t = performance.now();
+        if (t - this.lastHaptic < minGap)
+            return;
+        this.lastHaptic = t;
+        try {
+            if (navigator.vibrate)
+                navigator.vibrate(pattern);
+        }
+        catch { /* ignorar */ }
     }
     /* --------------------------- Eventos de puntero ------------------------- */
     updateNDC(e) {
@@ -439,7 +480,7 @@ class ProbingController {
             const rawS = this.s;
             this.s = THREE.MathUtils.clamp(this.s, -2.4, floorS);
             // Detección de presión excesiva (intentar seguir más allá del fondo)
-            if (rawS - floorS > 0.9 && this.s > 0.4 && !this.overpressureLatched) {
+            if (this.pushAccum > 0.9 && this.s > 0.4 && !this.overpressureLatched) {
                 this.overpressureLatched = true;
                 (_b = (_a = this.cb).onOverpressure) === null || _b === void 0 ? void 0 : _b.call(_a);
                 // SANGRADO TRAUMÁTICO: forzar la sonda más allá del fondo lesiona
@@ -460,10 +501,27 @@ class ProbingController {
                 this.walk(this.theta, this.s, this._p, this._dir);
                 radialDir(this.theta, this._rad);
                 this.probe.group.position.copy(this._p).addScaledVector(this._rad, 0.34);
+                // Vibración al tocar el fondo / presionar contra él (temblor de la sonda)
+                const atFloor = floorS > 0.3 && this.s >= floorS - 0.06;
+                const amp = this.shake * 0.2 +
+                    (atFloor && this.pushAccum > 0.02 ? 0.04 + Math.min(this.pushAccum, 1) * 0.1 : 0);
+                this.shake = Math.max(0, this.shake - dt * 3);
+                if (amp > 0.002) {
+                    const g = this.probe.group.position;
+                    g.x += (Math.random() - 0.5) * amp;
+                    g.y += (Math.random() - 0.5) * amp;
+                    g.z += (Math.random() - 0.5) * amp;
+                    if (atFloor)
+                        this.haptic(12, 120);
+                }
+                else if (this.dragging && floorS > 0.3 && this.s / floorS > 0.6) {
+                    this.haptic(5, 220); // microvibración suave de resistencia creciente
+                }
                 // Orientación: mango opuesto a la dirección de inserción
                 this.insertionDir(this.theta, this.s, this._dir);
                 this._up.copy(this._dir).multiplyScalar(-1);
                 this._q.setFromUnitVectors(UP, this._up);
+                this.twistBend(this._q, this._up, this._rad);
                 this.probe.group.quaternion.slerp(this._q, 1 - Math.pow(0.0001, dt));
             }
         }
@@ -479,6 +537,7 @@ class ProbingController {
             radialDir(Math.atan2(this.probe.group.position.x, this.probe.group.position.z), this._rad);
             this._up.copy(UP).addScaledVector(this._rad, 0.28).normalize();
             this._q.setFromUnitVectors(UP, this._up);
+            this.twistBend(this._q, this._up, this._rad);
             this.probe.group.quaternion.slerp(this._q, 1 - Math.pow(0.02, dt));
         }
         /* — Transparencia dinámica de la encía — */
@@ -509,6 +568,8 @@ class ProbingController {
         if (floorContact && !this.floorContactLatch) {
             this.floorContactLatch = true;
             this.guideFlash = 1;
+            this.shake = 1;
+            this.haptic([30, 25, 30]);
             (_d = (_c = this.cb).onFloorContact) === null || _d === void 0 ? void 0 : _d.call(_c, siteFromTheta((this.theta * 180) / Math.PI));
         }
         if (!floorContact)

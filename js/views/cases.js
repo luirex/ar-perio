@@ -45,7 +45,7 @@ function renderCases(root) {
             <h3>${esc(c.title)}</h3>
             <span class="badge ${c.difficulty === "avanzado" ? "danger" : c.difficulty === "basico" ? "subtle" : "outline"}">${esc(c.difficulty)}</span>
           </div>
-          <p class="cc-meta">${c.patient.age} años · ${c.patient.sex === "F" ? "Femenino" : "Masculino"} · ${esc((c.patient.chiefComplaint || "").slice(0, 90))}…</p>
+          <p class="cc-meta">${c.patient.age} años · ${c.patient.sex === "F" ? "Femenino" : "Masculino"}${c.stages ? ` · ${c.stages.length} etapas` : ""} · ${esc((c.patient.chiefComplaint || "").slice(0, 90))}…</p>
           <div class="cc-foot">
             ${result
               ? `<span class="badge ok">Resuelto · ${result.score}/${result.maxScore}</span>`
@@ -60,6 +60,7 @@ function renderCases(root) {
   const paintCase = (caseId) => {
     const c = allCases().find((x) => x.id === caseId);
     if (!c) { paintList(); return; }
+    if (c.stages) { paintStagedCase(root, c, paintList); return; }
     const answers = {};
     const checked = {};
     let saved = !!Student.data.caseResults.filter((r) => r.caseId === c.id).length;

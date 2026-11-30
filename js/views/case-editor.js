@@ -91,6 +91,11 @@ function openCaseEditor(body, initial, onDone) {
                 `<option value="${v}">${l}</option>`).join("")}
             </select>
             <div class="ce-art-preview" id="ce-artprev"></div>
+            <div class="btn-row mt">
+              <button class="btn small outline" id="ce-art-up">${icon("upload", 13)} Usar mi propia imagen</button>
+              <button class="btn small ghost danger-text" id="ce-art-clear" hidden>${icon("trash", 13)} Quitar</button>
+            </div>
+            <p class="hint">Si el caso no tiene fotos, se mostrará tu imagen en lugar del dibujo esquemático.</p>
           </div>
         </div>
       </section>
@@ -180,8 +185,18 @@ function openCaseEditor(body, initial, onDone) {
     /* ---------- ilustración esquemática ---------- */
     const artPrev = $("#ce-artprev", body);
     let artKind = draft.photos.find((p) => p.kind && p.kind !== "upload")?.kind || "sano";
-    const paintArt = () => { artPrev.innerHTML = CasePhotoSVG(artKind, "Vista previa"); };
+    let customArt = null;   // imagen propia del docente (sustituye al dibujo esquemático)
+    const paintArt = () => {
+      artPrev.innerHTML = customArt ? `<img src="${customArt}" alt="Imagen propia">` : CasePhotoSVG(artKind, "Vista previa");
+      $("#ce-art-clear", body).hidden = !customArt;
+      $("#ce-artkind", body).disabled = !!customArt;
+    };
     paintArt();
+    $("#ce-art-up", body).addEventListener("click", async () => {
+      const [src] = await pickImages({ multiple: false, maxDim: 1100 });
+      if (src) { customArt = src; paintArt(); }
+    });
+    $("#ce-art-clear", body).addEventListener("click", () => { customArt = null; paintArt(); });
     $("#ce-artkind", body).addEventListener("change", (e) => { artKind = e.target.value; paintArt(); });
 
     /* ---------- radiografías ---------- */
@@ -331,7 +346,9 @@ function openCaseEditor(body, initial, onDone) {
       draft.teachingPoints = linesToArray($("#ce-teach", body).value);
       // Si no hay fotos subidas, mantener la ilustración esquemática
       if (!draft.photos.some((p) => p.src)) {
-        draft.photos = [{ caption: "Ilustración esquemática", kind: artKind }];
+        draft.photos = customArt
+          ? [{ caption: "Ilustración clínica", kind: "upload", src: customArt }]
+          : [{ caption: "Ilustración esquemática", kind: artKind }];
       }
       // Validación mínima
       if (!draft.title || draft.questions.some((q) => !q.prompt.trim() || q.options.some((o) => !o.trim()))) {

@@ -50,10 +50,12 @@ function buildProbingWorkspace(parent, opts = {}) {
         <p><b>Referencia de profundidad.</b> El marcador indica la posición de la punta
         respecto al margen gingival (0 mm).</p>
         <ul>
-          <li><span class="dot g1"></span> 0–3 mm: surco fisiológico</li>
-          <li><span class="dot g2"></span> 3–5 mm: vigilancia / seudobolsa</li>
-          <li><span class="dot g3"></span> 5–8 mm: bolsa periodontal</li>
-          <li><span class="dot g4"></span> &gt; 8 mm: bolsa profunda</li>
+          <li><span class="dot g1"></span> 1–3 mm: surco normal</li>
+          <li><span class="dot g2"></span> 4 mm: profundización patológica. Seudobolsa si es por
+          crecimiento de la encía; bolsa periodontal (real) si hay migración apical y destrucción
+          de tejidos periodontales</li>
+          <li><span class="dot g3"></span> 5–7 mm: bolsa periodontal</li>
+          <li><span class="dot g4"></span> ≥ 8 mm: bolsa profunda</li>
         </ul>
         <div class="hud-floormsg">Fondo del surco alcanzado — registra la medición</div>
       </div>

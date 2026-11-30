@@ -9,17 +9,31 @@ function renderTeacher(root) {
     return () => {};
   }
   let tab = "casos";
+  const secure = _secure(), admin = !secure || (window.FB && FB.admin);
   // Salto directo desde Aprender («Editar tema»): abre la pestaña de contenido
   if (window.__learnEditJump && findTopic(window.__learnEditJump)) tab = "fotos";
   const paint = () => {
     root.innerHTML = `
     <div class="teacher-tabs" id="ttabs">
       ${[["casos", "Casos clínicos"], ["radios", "Radiografías"], ["fotos", "Aprender · Contenido"],
-         ["desafios", "Desafíos"], ["preguntas", "Banco de preguntas"], ["cuentas", "Estudiantes"],
+         ["desafios", "Desafíos"], ["preguntas", "Banco de preguntas"], ["cuentas", "Estudiantes" + (Accounts.pending().length ? ` (${Accounts.pending().length} nuevas)` : "")],
+         ...(secure && admin ? [["clases", "Clases y docentes"]] : []),
          ["resultados", "Resultados"], ["progreso", "Progreso"], ["ajustes", "Ajustes"]].map(([id, label]) =>
         `<button class="ttab ${tab === id ? "active" : ""}" data-tab="${id}">${label}</button>`).join("")}
     </div>
+    ${secure ? `<div class="ctx-bar">${admin
+      ? `<span>${icon("users", 14)} Contenido de:</span>
+         <select class="select small-sel" id="ctx-sel">
+           <option value="">General (original)</option>
+           ${FB.classes.map((c) => `<option value="${esc(c.id)}" ${FB.ctx === c.id ? "selected" : ""}>${esc(c.teacher ? c.teacher + " · " + c.name : c.name)}</option>`).join("")}
+         </select>
+         <span class="hint">Lo que crees o edites se guarda solo en la clase elegida; sus estudiantes únicamente ven ese contenido.</span>`
+      : `<span>${icon("users", 14)} Tu clase: <b>${esc(FB.className(FB.classId))}</b></span>
+         <span class="hint">Solo ves a tus estudiantes y el contenido de tu clase.</span>`}</div>` : ""}
     <div id="teacher-body"></div>`;
+    $("#ctx-sel", root)?.addEventListener("change", (e) => {
+      FB.setContext(e.target.value).then(() => paint());
+    });
     $("#ttabs", root).addEventListener("click", (e) => {
       const b = e.target.closest("[data-tab]");
       if (!b) return;
@@ -33,17 +47,37 @@ function renderTeacher(root) {
     else if (tab === "desafios") teacherChallengesTab(body, paint);
     else if (tab === "preguntas") teacherQuestionsTab(body, paint);
     else if (tab === "cuentas") teacherStudentsTab(body, paint);
+    else if (tab === "clases") teacherClassesTab(body, (t) => { if (t) tab = t; paint(); });
     else if (tab === "resultados") teacherResultsTab(body);
     else if (tab === "progreso") teacherProgressTab(body);
     else teacherSettingsTab(body);
   };
   paint();
-  return () => {};
+  // Avisa en la pestaña «Estudiantes» cuando llegan solicitudes (sin repintar lo que el docente edita)
+  const offReq = Bus.on("requests", () => {
+    if (!root.isConnected) { offReq(); return; }
+    const b = $('[data-tab="cuentas"]', root);
+    const n = Accounts.pending().length;
+    if (b) b.textContent = "Estudiantes" + (n ? ` (${n} nuevas)` : "");
+  });
+  return () => offReq();
 }
 
 /* ------------------------------- Login ------------------------------------ */
 
 function renderTeacherLogin(root) {
+  if (_secure()) {
+    root.innerHTML = `
+    <div class="teacher-login card pad">
+      <div class="tl-icon">${icon("graduation-cap", 30)}</div>
+      <h2>Acceso docente</h2>
+      <p class="hint">Entra con el correo y la contraseña de tu cuenta de docente.</p>
+      <button class="btn primary block" id="tl-open">${icon("log-out", 15)} Iniciar sesión</button>
+    </div>`;
+    $("#tl-open", root).addEventListener("click", showTeacherLogin);
+    showTeacherLogin();
+    return;
+  }
   root.innerHTML = `
   <div class="teacher-login card pad">
     <div class="tl-icon">${icon("graduation-cap", 30)}</div>
@@ -81,7 +115,7 @@ function teacherCasesTab(body, repaint) {
   // Listener delegado UNA sola vez por invocación de la pestaña
   body.addEventListener("click", (e) => {
     const ed = e.target.closest("[data-edit]");
-    if (ed) { const c = Content.cases.find((x) => x.id === ed.dataset.edit); if (c) openCaseEditor(body, c, () => body.dispatchEvent(new CustomEvent("repaint-cases"))); }
+    if (ed) { const c = Content.cases.find((x) => x.id === ed.dataset.edit); if (c) (c.stages ? openStagedCaseEditor : openCaseEditor)(body, c, () => body.dispatchEvent(new CustomEvent("repaint-cases"))); }
     const del = e.target.closest("[data-del]");
     if (del) {
       const c = Content.cases.find((x) => x.id === del.dataset.del);
@@ -107,7 +141,8 @@ function teacherCasesTab(body, repaint) {
   const paint = () => {
     body.innerHTML = `
     <div class="btn-row mb">
-      <button class="btn small primary" id="tc-new">${icon("file-plus", 15)} Crear caso clínico</button>
+      <button class="btn small primary" id="tc-new-staged">${icon("file-plus", 15)} Crear caso por etapas (imágenes + preguntas)</button>
+      <button class="btn small outline" id="tc-new">${icon("file-plus", 15)} Caso clásico (periodontograma)</button>
       <button class="btn small outline" id="tc-export">${icon("download", 15)} Exportar JSON</button>
       <button class="btn small outline" id="tc-import">${icon("upload", 15)} Importar JSON</button>
     </div>
@@ -120,7 +155,9 @@ function teacherCasesTab(body, repaint) {
       <div class="card case-card">
         <div class="cc-head"><h3>${esc(c.title)}</h3><span class="badge outline">${esc(c.difficulty)}</span></div>
         <p class="cc-meta">${c.patient.age} años · ${c.questions.length} preguntas · condición: ${esc(conditionById(c.conditionId).label)}</p>
-        <p class="cc-meta">${(c.photos || []).filter((p) => p.src).length} fotos · ${caseRadiographs(c).length} radiografías</p>
+        <p class="cc-meta">${c.stages
+          ? `Caso por etapas · ${c.stages.length} etapas · ${c.stages.reduce((n, s) => n + (s.images || []).length, 0)} imágenes`
+          : `${(c.photos || []).filter((p) => p.src).length} fotos · ${caseRadiographs(c).length} radiografías`}</p>
         <div class="cc-foot">
           <button class="btn small outline" data-edit="${c.id}">${icon("pencil", 13)} Editar</button>
           <button class="btn small ghost danger-text" data-del="${c.id}">${icon("trash", 13)} Eliminar</button>
@@ -136,6 +173,7 @@ function teacherCasesTab(body, repaint) {
       </div>
     </div>`;
     $("#tc-new", body).addEventListener("click", () => openCaseEditor(body, null, paint));
+    $("#tc-new-staged", body).addEventListener("click", () => openStagedCaseEditor(body, null, paint));
     $("#tc-export", body).addEventListener("click", () => {
       const blob = new Blob([Content.exportAll()], { type: "application/json" });
       const url = URL.createObjectURL(blob);

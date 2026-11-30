@@ -330,7 +330,7 @@ const INSTRUMENTACION = {
             blocks: [
                 {
                     type: "p",
-                    text: "La **sonda periodontal** es un instrumento de diagnóstico, no de tratamiento: su punta redondeada y calibrada permite medir la profundidad del surco sin dañar los tejidos. Consta de mango, vástago (recto o angulado) y hoja de trabajo calibrada en milímetros. En AR PERIO se reproduce una sonda tipo **Williams**, con bandas marcadas a 1, 2, 3, 5, 7, 8 y 10 mm.",
+                    text: "La **sonda periodontal** es un instrumento de diagnóstico, no de tratamiento: su punta redondeada y calibrada permite medir la profundidad del surco sin dañar los tejidos. Consta de mango, vástago (recto o angulado) y hoja de trabajo calibrada en milímetros. En AR PERIO se reproduce la sonda **Carolina del Norte (UNC-15)**, de 15 mm, con una marca en cada milímetro y bandas negras en 5, 10 y 15 mm.",
                 },
                 {
                     type: "diagram",
@@ -360,10 +360,10 @@ const INSTRUMENTACION = {
             quiz: [
                 {
                     id: "in-son-q1",
-                    prompt: "La sonda de Williams presenta bandas en los milímetros…",
-                    options: ["1, 2, 3, 5, 7, 8, 10", "3, 6, 9, 12", "Cada milímetro numerado", "Solo 5 y 10"],
-                    correct: 0,
-                    explanation: "La Williams clásica se calibra en 1-2-3-5-7-8-10 mm.",
+                    prompt: "La sonda Carolina del Norte (UNC-15) se caracteriza por…",
+                    options: ["Marcas en 1, 2, 3, 5, 7, 8, 10 mm", "Marcas en 3, 6, 9, 12 mm", "Una marca en cada mm y bandas negras en 5, 10 y 15 mm", "Solo una banda a 3 mm"],
+                    correct: 2,
+                    explanation: "La UNC-15 mide 15 mm, con marcas cada milímetro y bandas negras en 5, 10 y 15 mm. (La Williams se marca en 1-2-3-5-7-8-10.)",
                 },
                 {
                     id: "in-son-q2",

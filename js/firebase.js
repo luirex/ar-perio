@@ -23,7 +23,8 @@
   var configured = !!cfg.apiKey && cfg.apiKey !== 'REEMPLAZAR' &&
                    !!cfg.projectId && cfg.projectId !== 'REEMPLAZAR';
 
-  var FB = { enabled: false, synced: false, role: null, sid: null, user: null };
+  var FB = { enabled: false, synced: false, role: null, sid: null, user: null,
+             admin: false, classId: '', ctx: '', classes: [], instructors: [], requests: [] };
   window.FB = FB;
 
   var noop = function () {};
@@ -48,6 +49,8 @@
   var PREFIX = 'arperio:';
   var META = 'arperio_meta:';
   var ROLE_KEY = 'arperio_role';
+  var CTX_KEY = 'arperio_ctx';
+  var STAMP_KEY = 'arperio_ctxstamp';
   var CHUNK = 300000;
   var SHARED_KEYS = { content: 1, radiobank: 1 };
   var CRED_ERR = /invalid-credential|wrong-password|user-not-found|invalid-email|invalid-login/;
@@ -69,6 +72,12 @@
   function getMeta(key) { return +localStorage.getItem(META + key) || 0; }
   function setMeta(key, ts) { try { localStorage.setItem(META + key, String(ts)); } catch (e) {} }
   function docId(key, i) { return key.replace(/:/g, '~') + '__' + i; }
+
+  /* Contenido por clase: la clave local 'content' / 'radiobank' se guarda en la nube como
+   * 'content@<claseId>'. Sin clase (contenido general original) conserva la clave 'content'. */
+  function ctxKeyFor(key, cls) { return SHARED_KEYS[key] && cls ? key + '@' + cls : key; }
+  function remoteKeyOf(key) { return ctxKeyFor(key, FB.ctx); }
+  function parseRemote(rk) { var i = rk.indexOf('@'); return i < 0 ? { base: rk, cls: '' } : { base: rk.slice(0, i), cls: rk.slice(i + 1) }; }
 
   function chunks(s) {
     var out = [], pos = 0;
@@ -96,10 +105,16 @@
 
   /* ============================ Rol de la sesión ============================ */
 
-  function applyRole(role, sid, uid) {
+  function applyRole(role, sid, uid, extra) {
+    extra = extra || {};
     FB.role = role; FB.sid = sid || null; FB._uid = uid || null;
+    FB.admin = role === 'teacher' && !!extra.admin;
+    FB.classId = extra.classId || '';
+    var ctx = FB.classId;
+    if (FB.admin) { try { ctx = localStorage.getItem(CTX_KEY) || ''; } catch (e) { ctx = ''; } }
+    FB.ctx = role ? ctx : '';
     try {
-      if (role) localStorage.setItem(ROLE_KEY, JSON.stringify({ uid: uid, role: role, sid: sid || null }));
+      if (role) localStorage.setItem(ROLE_KEY, JSON.stringify({ uid: uid, role: role, sid: sid || null, admin: FB.admin, classId: FB.classId }));
       else localStorage.removeItem(ROLE_KEY);
     } catch (e) {}
   }
@@ -108,15 +123,19 @@
     catch (e) { return null; }
   }
 
-  // Rol real = lo que dicen las reglas: teachers/{uid} → docente; links/{uid} → estudiante.
+  // Rol real = lo que dicen las reglas:
+  //   teachers/{uid}    → ADMINISTRADOR (acceso completo)
+  //   instructors/{uid} → DOCENTE de una clase (solo ve su clase)
+  //   links/{uid}       → ESTUDIANTE de una clase
   // Si no hay red se usa el último rol conocido de este mismo uid.
   function resolveRole(user) {
     var c = cachedRole(user.uid);
-    if (c) applyRole(c.role, c.sid, user.uid);
-    return Promise.all([db('teachers').doc(user.uid).get(), db('links').doc(user.uid).get()])
+    if (c) applyRole(c.role, c.sid, user.uid, { admin: c.admin, classId: c.classId });
+    return Promise.all([db('teachers').doc(user.uid).get(), db('instructors').doc(user.uid).get(), db('links').doc(user.uid).get()])
       .then(function (r) {
-        if (r[0].exists) applyRole('teacher', null, user.uid);
-        else if (r[1].exists) applyRole('student', r[1].data().studentId, user.uid);
+        if (r[0].exists) applyRole('teacher', null, user.uid, { admin: true });
+        else if (r[1].exists) applyRole('teacher', null, user.uid, { admin: false, classId: r[1].data().classId });
+        else if (r[2].exists) applyRole('student', r[2].data().studentId, user.uid, { classId: r[2].data().classId || '' });
         else applyRole(null, null, user.uid);
       })
       .catch(warn('No se pudo comprobar el rol (se usa el último conocido)'));
@@ -150,16 +169,17 @@
   }
 
   function write(key, json, ts) {
-    var c = collectionOf(key), col = db(c), parts = chunks(json), n = parts.length;
-    var sid = c === 'progress' ? key.split(':')[1] : null;
+    var c = collectionOf(key), col = db(c), rk = remoteKeyOf(key), parts = chunks(json), n = parts.length;
+    var sid = c === 'progress' ? key.split(':')[1] : null, cls = FB.ctx;
     return Promise.all(parts.map(function (data, i) {
-      var d = { key: key, i: i, n: n, ts: ts, data: data };
-      if (sid) d.sid = sid;
-      return col.doc(docId(key, i)).set(d);
+      var d = { key: rk, i: i, n: n, ts: ts, data: data };
+      if (sid) { d.sid = sid; d.cls = FB.classId || ''; }
+      else if (cls) d.cls = cls;
+      return col.doc(docId(rk, i)).set(d);
     })).then(function () {
-      var old = remoteN[key] || 0, dels = [];
-      for (var j = n; j < old; j++) dels.push(col.doc(docId(key, j)).delete());
-      remoteN[key] = n;
+      var old = remoteN[rk] || 0, dels = [];
+      for (var j = n; j < old; j++) dels.push(col.doc(docId(rk, j)).delete());
+      remoteN[rk] = n;
       return Promise.all(dels);
     }).catch(warn('No se pudo sincronizar ' + key));
   }
@@ -184,8 +204,10 @@
 
   var changedFirst = false;
 
-  function applyRemote(key) {
-    var r = assemble(key);
+  function applyRemote(rk) {
+    var p = parseRemote(rk), key = p.base;
+    if (SHARED_KEYS[key] && p.cls !== (FB.ctx || '')) return;   // contenido de otra clase (solo el administrador lo recibe)
+    var r = assemble(rk);
     if (!r || r.ts <= getMeta(key)) return;
     try { JSON.parse(r.data); } catch (e) { return; }
     try {
@@ -228,7 +250,7 @@
     }
     keys.forEach(function (key) {
       if (collectionOf(key) !== colName || !canWrite(key)) return;
-      var r = assemble(key);
+      var r = assemble(remoteKeyOf(key));
       if (!r || getMeta(key) > r.ts) FB.push(key, localStorage.getItem(PREFIX + key));
     });
   }
@@ -238,7 +260,7 @@
   function applyStudents(snap) {
     var list = snap.docs.map(function (d) {
       var x = d.data();
-      return { id: d.id, username: x.username, name: x.name, at: x.at || 0, lastLogin: x.lastLogin || null };
+      return { id: d.id, username: x.username, name: x.name, at: x.at || 0, lastLogin: x.lastLogin || null, classId: x.classId || '' };
     }).sort(function (a, b) { return a.at - b.at; });
     try {
       // Respaldo único de las cuentas locales anteriores a Firebase (llevan contraseña local)
@@ -253,7 +275,8 @@
   }
 
   function applyConfig(c) {
-    var h = !!c.hasAccounts, r = !!c.requireLogin, changed = false;
+    var h = !!c.hasAccounts, r = !!c.requireLogin, ar = c.allowRegistration !== false, changed = false;
+    if (Accounts.data.allowRegistration !== ar) { Accounts.data.allowRegistration = ar; changed = true; }
     if (Accounts.data.hasAccounts !== h) { Accounts.data.hasAccounts = h; changed = true; }
     if (Accounts.data.requireLogin !== r) { Accounts.data.requireLogin = r; changed = true; }
     if (!changed) return;
@@ -294,20 +317,63 @@
     }));
   }
 
+  // La caché local de contenido pertenece a un contexto (clase). Si cambia, se descarta
+  // (salvo el contenido general del administrador, que puede no haberse subido aún).
+  function syncContextCache() {
+    var want = FB.role ? 'c:' + (FB.ctx || '') : 'none', have = null;
+    try { have = localStorage.getItem(STAMP_KEY); } catch (e) {}
+    if (have === want) return;
+    var keep = (want === 'c:' && (have === null || have === 'none')) || (want === 'none' && have !== null && have.indexOf('c:cl') !== 0);
+    try {
+      if (!keep) {
+        Object.keys(SHARED_KEYS).forEach(function (k) { localStorage.removeItem(PREFIX + k); localStorage.removeItem(META + k); });
+        try { Content.reload(); RadioBank.reload(); Bus.emit('content'); Bus.emit('radiobank'); } catch (e) {}
+      }
+      localStorage.setItem(STAMP_KEY, want);
+    } catch (e) {}
+  }
+
+  function listenRequests(q) {
+    subs.push(q.onSnapshot(function (snap) {
+      FB.requests = snap.docs.map(function (d) { var x = d.data(); x.uid = d.id; return x; })
+        .sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
+      Bus.emit('requests');
+    }, warn('Escucha de solicitudes')));
+  }
+
   function subscribe() {
-    var s = (FB.role || 'invitado') + '|' + (FB.sid || '');
+    var s = (FB.role || 'invitado') + '|' + (FB.sid || '') + '|' + (FB.admin ? 'A' : '') + '|' + (FB.classId || '');
     if (s === sig) return;
     sig = s;
+    FB.requests = []; FB.instructors = [];
     subs.forEach(function (f) { try { f(); } catch (e) {} });
     subs = [];
     Object.keys(remote).forEach(function (k) { if (collectionOf(k) === 'progress') delete remote[k]; });
+    syncContextCache();
 
-    listen(db('shared'), 'shared');
-    if (FB.role === 'teacher') {
+    if (FB.role === 'teacher' && FB.admin) {
+      // Administrador: ve todo (contenido de todas las clases, estudiantes, solicitudes, docentes)
+      listen(db('shared'), 'shared');
       listen(db('progress'), 'progress');
       subs.push(db('students').onSnapshot(applyStudents, warn('Escucha de cuentas')));
+      listenRequests(db('requests'));
+      subs.push(db('instructors').onSnapshot(function (snap) {
+        FB.instructors = snap.docs.map(function (d) { var x = d.data(); x.uid = d.id; return x; })
+          .sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
+        Bus.emit('instructors');
+      }, warn('Escucha de docentes')));
+    } else if (FB.role === 'teacher') {
+      // Docente: solo su clase
+      var cls = FB.classId;
+      listen(db('shared').where('cls', '==', cls), 'shared');
+      listen(db('progress').where('cls', '==', cls), 'progress');
+      subs.push(db('students').where('classId', '==', cls).onSnapshot(applyStudents, warn('Escucha de cuentas')));
+      listenRequests(db('requests').where('classId', '==', cls));
     } else if (FB.role === 'student' && FB.sid) {
+      if (FB.classId) listen(db('shared').where('cls', '==', FB.classId), 'shared'); else firstDone('shared');
       listen(db('progress').where('sid', '==', FB.sid), 'progress');
+    } else {
+      firstDone('shared');   // invitado: solo ve el contenido integrado
     }
   }
 
@@ -350,6 +416,11 @@
         subscribe();
       });
     });
+    db('classes').onSnapshot(function (s) {
+      FB.classes = s.docs.map(function (d) { var x = d.data(); return { id: d.id, name: x.name || '', teacher: x.teacher || '', at: x.at || 0 }; })
+        .sort(function (a, b) { return a.at - b.at; });
+      Bus.emit('classes');
+    }, warn('Escucha de clases'));
     db('public').doc('config').onSnapshot(function (s) {
       applyConfig(s.exists ? s.data() : {});
       firstDone('config');
@@ -362,16 +433,19 @@
     return FB.auth.signInWithEmailAndPassword(String(email || '').trim(), String(pass || ''))
       .then(function (cred) {
         var uid = cred.user.uid;
-        return db('teachers').doc(uid).get().then(function (s) {
-          if (!s.exists) {
-            return FB.auth.signOut().then(function () { return { error: 'Esta cuenta no tiene permisos de docente.' }; });
+        return Promise.all([db('teachers').doc(uid).get(), db('instructors').doc(uid).get()]).then(function (r) {
+          if (r[0].exists) {
+            applyRole('teacher', null, uid, { admin: true });
+            db('public').doc('config').get().then(function (c) {
+              if (!c.exists) return db('public').doc('config').set({ hasAccounts: false, requireLogin: false });
+            }).catch(noop);
+            return { ok: true, admin: true };
           }
-          applyRole('teacher', null, uid);
-          // Primer uso: crea la configuración pública
-          db('public').doc('config').get().then(function (c) {
-            if (!c.exists) return db('public').doc('config').set({ hasAccounts: false, requireLogin: false });
-          }).catch(noop);
-          return { ok: true };
+          if (r[1].exists) {
+            applyRole('teacher', null, uid, { admin: false, classId: r[1].data().classId });
+            return { ok: true, admin: false };
+          }
+          return FB.auth.signOut().then(function () { return { error: 'Esta cuenta no tiene permisos de docente.' }; });
         });
       })
       .catch(function (e) { return { error: authMsg(e) }; });
@@ -389,7 +463,13 @@
     var key = String(username || '').trim().toLowerCase();
     if (!key || !password) return Promise.resolve(null);
     return db('usernames').doc(key).get().then(function (u) {
-      if (!u.exists) return null;
+      if (!u.exists) {
+        // ¿Tiene una solicitud de cuenta pendiente de aprobación?
+        return db('reservations').doc(key).get().catch(function () { return { exists: false }; }).then(function (r) {
+          if (r.exists) throw new Error('Tu solicitud de cuenta está pendiente: espera a que el docente la apruebe.');
+          return null;
+        });
+      }
       var sid = u.data().sid;
       return FB.auth.signInWithEmailAndPassword(u.data().email, String(password)).then(function (cred) {
         var uid = cred.user.uid;
@@ -397,10 +477,10 @@
           if (!r[0].exists || r[0].data().studentId !== sid || !r[1].exists) {
             return FB.auth.signOut().then(function () { return null; });
           }
-          applyRole('student', sid, uid);
+          applyRole('student', sid, uid, { classId: r[0].data().classId || '' });
           var d = r[1].data(), now = Date.now();
           db('students').doc(sid).update({ lastLogin: now }).catch(noop);
-          return { id: sid, username: d.username, name: d.name, at: d.at || now, lastLogin: now };
+          return { id: sid, username: d.username, name: d.name, at: d.at || now, lastLogin: now, classId: d.classId || '' };
         });
       });
     }).catch(function (e) {
@@ -436,6 +516,11 @@
       }
       rm.forEach(function (k) { localStorage.removeItem(k); });
       localStorage.removeItem(ROLE_KEY);
+      if (FB.ctx) {   // contenido de una clase: se quita del dispositivo (el general del administrador se conserva)
+        Object.keys(SHARED_KEYS).forEach(function (k) { localStorage.removeItem(PREFIX + k); localStorage.removeItem(META + k); });
+        localStorage.setItem(STAMP_KEY, 'none');
+        try { Content.reload(); RadioBank.reload(); } catch (e) {}
+      }
       if (Accounts.all().length) { Accounts.data.list = []; Accounts.save(); }
     } catch (e) { console.warn('[FB] purge', e); }
   }
@@ -464,18 +549,20 @@
 
   FB.createStudent = function (p) {
     if (FB.role !== 'teacher') return needTeacher();
+    var cid = FB.admin ? (p.classId || '') : FB.classId;
+    if (!cid) return Promise.resolve({ error: 'Elige la clase del estudiante.' });
     var key = p.username.toLowerCase();
     return db('usernames').doc(key).get().then(function (s) {
       if (s.exists) return { error: 'Ese usuario ya existe. Elige otro.' };
       var sid = 'sa-' + rid(), email = sid + '@arperio.app', now = Date.now();
       return createAuthUser(email, p.password).then(function (uid) {
         var b = FB.db.batch();
-        b.set(db('students').doc(sid), { username: p.username, name: p.name, authEmail: email, at: now, lastLogin: null });
+        b.set(db('students').doc(sid), { username: p.username, name: p.name, authEmail: email, at: now, lastLogin: null, classId: cid });
         b.set(db('usernames').doc(key), { email: email, sid: sid });
-        b.set(db('links').doc(uid), { studentId: sid });
-        b.set(db('public').doc('config'), { hasAccounts: true }, { merge: true });
+        b.set(db('links').doc(uid), { studentId: sid, classId: cid });
+        if (FB.admin) b.set(db('public').doc('config'), { hasAccounts: true }, { merge: true });
         return b.commit().then(function () {
-          return { acc: { id: sid, username: p.username, name: p.name, at: now, lastLogin: null } };
+          return { acc: { id: sid, username: p.username, name: p.name, at: now, lastLogin: null, classId: cid } };
         });
       });
     }).catch(function (e) { return { error: authMsg(e) }; });
@@ -487,10 +574,12 @@
     if (FB.role !== 'teacher') return needTeacher();
     var email = acc.id + '-' + rid() + '@arperio.app';
     return createAuthUser(email, password).then(function (uid) {
-      return db('links').where('studentId', '==', acc.id).get().then(function (snap) {
+      var q = db('links').where('studentId', '==', acc.id);
+      if (!FB.admin) q = q.where('classId', '==', FB.classId);
+      return q.get().then(function (snap) {
         var b = FB.db.batch();
-        snap.docs.forEach(function (d) { b.delete(d.ref); });
-        b.set(db('links').doc(uid), { studentId: acc.id });
+        snap.docs.forEach(function (d) { b['delete'](d.ref); });
+        b.set(db('links').doc(uid), { studentId: acc.id, classId: acc.classId || '' });
         b.update(db('students').doc(acc.id), { authEmail: email });
         b.set(db('usernames').doc(acc.username.toLowerCase()), { email: email, sid: acc.id });
         return b.commit();
@@ -504,18 +593,172 @@
     return db('students').doc(id).update(patch).catch(warn('updateStudent'));
   };
 
+  /* ================= Solicitudes de cuenta (autoservicio del estudiante) ================= */
+
+  FB.requests = [];
+  function auxApp() {
+    try { return firebase.app('aux'); } catch (e) { return firebase.initializeApp(cfg, 'aux'); }
+  }
+
+  // Estudiante: pide una cuenta. El usuario de Auth se crea en una app secundaria (no toca la
+  // sesión actual), se reserva el nombre de usuario y queda una solicitud PENDIENTE: no puede
+  // entrar hasta que el docente la apruebe (el vínculo links/{uid} solo lo crea el docente).
+  FB.registerStudent = function (p) {
+    var key = p.username.toLowerCase();
+    if (!p.classId) return Promise.resolve({ error: 'Elige a tu docente.' });
+    return Promise.all([db('usernames').doc(key).get(), db('reservations').doc(key).get()]).then(function (r) {
+      if (r[0].exists || r[1].exists) return { error: 'Ese usuario ya existe. Elige otro.' };
+      var email = 'rq-' + rid() + '@arperio.app', app = auxApp(), a = app.auth();
+      return a.setPersistence(firebase.auth.Auth.Persistence.NONE)
+        .then(function () { return a.createUserWithEmailAndPassword(email, p.password); })
+        .then(function (cred) {
+          var uid = cred.user.uid, adb = app.firestore(), b = adb.batch();
+          b.set(adb.collection('reservations').doc(key), { uid: uid });
+          b.set(adb.collection('requests').doc(uid), {
+            firstName: p.firstName, lastName: p.lastName, name: p.firstName + ' ' + p.lastName,
+            username: p.username, usernameKey: key, classId: p.classId, email: email, at: Date.now(), status: 'pending',
+          });
+          return b.commit()
+            .then(function () { return a.signOut(); })
+            .then(function () { return { ok: true }; })
+            .catch(function (e) { return cred.user['delete']().catch(noop).then(function () { throw e; }); });
+        });
+    }).catch(function (e) { return { error: authMsg(e) }; });
+  };
+
+  // Docente: acepta la solicitud → ficha + usuario + vínculo (a partir de ahí el estudiante puede entrar)
+  FB.approveRequest = function (rq) {
+    if (FB.role !== 'teacher') return needTeacher();
+    return db('usernames').doc(rq.usernameKey).get().then(function (u) {
+      if (u.exists) return { error: 'Ese usuario ya existe entre las cuentas del curso.' };
+      var sid = 'sa-' + rid(), now = Date.now(), b = FB.db.batch();
+      var cid = rq.classId || '';
+      b.set(db('students').doc(sid), { username: rq.username, name: rq.name, authEmail: rq.email, at: now, lastLogin: null, classId: cid });
+      b.set(db('usernames').doc(rq.usernameKey), { email: rq.email, sid: sid });
+      b.set(db('links').doc(rq.uid), { studentId: sid, classId: cid });
+      if (FB.admin) b.set(db('public').doc('config'), { hasAccounts: true }, { merge: true });
+      b['delete'](db('requests').doc(rq.uid));
+      b['delete'](db('reservations').doc(rq.usernameKey));
+      return b.commit().then(function () {
+        return { acc: { id: sid, username: rq.username, name: rq.name, at: now, lastLogin: null, classId: cid } };
+      });
+    }).catch(function (e) { return { error: authMsg(e) }; });
+  };
+
+  FB.rejectRequest = function (rq) {
+    if (FB.role !== 'teacher') return needTeacher();
+    var b = FB.db.batch();
+    b['delete'](db('requests').doc(rq.uid));
+    b['delete'](db('reservations').doc(rq.usernameKey));
+    return b.commit().then(function () { return { ok: true }; })
+      .catch(function (e) { return { error: authMsg(e) }; });
+  };
+
+  /* ================= Administración: clases y docentes (solo administrador) ================= */
+
+  var needAdmin = function () { return Promise.resolve({ error: 'Solo el administrador puede hacer esto.' }); };
+  FB.className = function (cid) {
+    if (!cid) return 'Sin clase';
+    var c = FB.classes.filter(function (x) { return x.id === cid; })[0];
+    return c ? c.name : 'Clase eliminada';
+  };
+  FB.loadClasses = function () {
+    return db('classes').get().then(function (s) {
+      FB.classes = s.docs.map(function (d) { var x = d.data(); return { id: d.id, name: x.name || '', teacher: x.teacher || '', at: x.at || 0 }; })
+        .sort(function (a, b) { return a.at - b.at; });
+      return FB.classes;
+    }).catch(function () { return FB.classes; });
+  };
+
+  // Crea un docente: cuenta de Auth (correo + contraseña) + su clase. El docente entra por «Acceso docente».
+  FB.createInstructor = function (p) {
+    if (!FB.admin) return needAdmin();
+    var cid = 'cl-' + rid(), now = Date.now();
+    return createAuthUser(String(p.email).trim(), p.password).then(function (uid) {
+      var b = FB.db.batch();
+      b.set(db('classes').doc(cid), { name: p.className, teacher: p.name, at: now });
+      b.set(db('instructors').doc(uid), { name: p.name, email: String(p.email).trim(), classId: cid, at: now });
+      return b.commit().then(function () { return { ok: true, classId: cid }; });
+    }).catch(function (e) { return { error: authMsg(e) }; });
+  };
+  FB.createClass = function (name) {
+    if (!FB.admin) return needAdmin();
+    return db('classes').doc('cl-' + rid()).set({ name: name, teacher: '', at: Date.now() })
+      .then(function () { return { ok: true }; }).catch(function (e) { return { error: authMsg(e) }; });
+  };
+  FB.renameClass = function (cid, name) {
+    if (!FB.admin) return needAdmin();
+    return db('classes').doc(cid).update({ name: name }).then(function () { return { ok: true }; })
+      .catch(function (e) { return { error: authMsg(e) }; });
+  };
+  FB.deleteClass = function (cid) {
+    if (!FB.admin) return needAdmin();
+    var b = FB.db.batch();
+    b['delete'](db('classes').doc(cid));
+    FB.instructors.filter(function (i) { return i.classId === cid; }).forEach(function (i) { b['delete'](db('instructors').doc(i.uid)); });
+    return b.commit().then(function () { return { ok: true }; }).catch(function (e) { return { error: authMsg(e) }; });
+  };
+
+  // Contexto de contenido del administrador: qué clase está viendo/editando (''= contenido general original)
+  FB.setContext = function (cid) {
+    if (!FB.admin) return Promise.resolve();
+    return flushAll().then(function () {
+      FB.ctx = cid || '';
+      try { localStorage.setItem(CTX_KEY, FB.ctx); localStorage.setItem(STAMP_KEY, 'c:' + FB.ctx); } catch (e) {}
+      Object.keys(SHARED_KEYS).forEach(function (k) {
+        var r = assemble(remoteKeyOf(k));
+        try {
+          if (r) { localStorage.setItem(PREFIX + k, r.data); setMeta(k, r.ts); }
+          else { localStorage.removeItem(PREFIX + k); localStorage.removeItem(META + k); }
+        } catch (e) {}
+        refreshModel(k);
+      });
+    });
+  };
+
+  // Copia el contenido (casos, radiografías…) de una clase a otra (p. ej. del general a la clase de un docente)
+  FB.copyContent = function (fromCid, toCid) {
+    if (!FB.admin) return needAdmin();
+    var jobs = [];
+    Object.keys(SHARED_KEYS).forEach(function (k) {
+      var r = assemble(ctxKeyFor(k, fromCid));
+      if (!r) return;
+      var rk = ctxKeyFor(k, toCid), parts = chunks(r.data), ts = Date.now(), old = remoteN[rk] || 0;
+      parts.forEach(function (data, i) {
+        var d = { key: rk, i: i, n: parts.length, ts: ts, data: data };
+        if (toCid) d.cls = toCid;
+        jobs.push(db('shared').doc(docId(rk, i)).set(d));
+      });
+      for (var j = parts.length; j < old; j++) jobs.push(db('shared').doc(docId(rk, j))['delete']());
+    });
+    return Promise.all(jobs).then(function () { return { ok: true, copied: jobs.length > 0 }; })
+      .catch(function (e) { return { error: authMsg(e) }; });
+  };
+
+  // Cambia de clase a un estudiante (ficha, vínculo y progreso)
+  FB.assignStudentClass = function (acc, cid) {
+    if (!FB.admin) return needAdmin();
+    return Promise.all([db('links').where('studentId', '==', acc.id).get(), db('progress').where('sid', '==', acc.id).get()])
+      .then(function (r) {
+        var b = FB.db.batch();
+        b.update(db('students').doc(acc.id), { classId: cid || '' });
+        r[0].docs.forEach(function (d) { b.update(d.ref, { classId: cid || '' }); });
+        r[1].docs.forEach(function (d) { b.update(d.ref, { cls: cid || '' }); });
+        return b.commit();
+      }).then(function () { return { ok: true }; }).catch(function (e) { return { error: authMsg(e) }; });
+  };
+
   FB.setPublicConfig = function (patch) {
-    if (FB.role !== 'teacher') return Promise.resolve();
+    if (!FB.admin) return Promise.resolve();
     return db('public').doc('config').set(patch, { merge: true }).catch(warn('setPublicConfig'));
   };
 
   FB.deleteStudent = function (acc) {
     if (FB.role !== 'teacher') return Promise.resolve();
     var sid = acc.id;
-    return Promise.all([
-      db('links').where('studentId', '==', sid).get(),
-      db('progress').where('sid', '==', sid).get(),
-    ]).then(function (r) {
+    var ql = db('links').where('studentId', '==', sid), qp = db('progress').where('sid', '==', sid);
+    if (!FB.admin) { ql = ql.where('classId', '==', FB.classId); qp = qp.where('cls', '==', FB.classId); }
+    return Promise.all([ql.get(), qp.get()]).then(function (r) {
       var refs = [];
       r[0].docs.forEach(function (d) { refs.push(d.ref); });
       r[1].docs.forEach(function (d) { refs.push(d.ref); });
@@ -528,9 +771,8 @@
       }
       return Promise.all(jobs);
     }).then(function () {
-      return db('students').limit(1).get();
-    }).then(function (s) {
-      return FB.setPublicConfig({ hasAccounts: !s.empty });
+      if (!FB.admin) return null;
+      return db('students').limit(1).get().then(function (s) { return FB.setPublicConfig({ hasAccounts: !s.empty }); });
     }).catch(warn('deleteStudent'));
   };
 })();
