@@ -107,7 +107,7 @@ const App = {
           : acc
             ? `<span class="badge student" title="Sesión de ${esc(acc.name)}">${icon("user", 13)} <span class="hide-sm">${esc(acc.name.length > 16 ? acc.name.split(" ")[0] : acc.name)}</span></span>
                <button class="btn small ghost" id="nav-logout" title="Cerrar sesión de estudiante">${icon("log-out", 14)}<span class="hide-sm">Salir</span></button>`
-            : `${Accounts.count() > 0 || (window.FB && FB.enabled) ? `<button class="btn small outline" id="nav-login" title="Entrar o crear cuenta">${icon("user", 14)}<span class="hide-sm">Entrar</span></button>` : ""}`}
+            : `<button class="btn small outline" id="nav-login" title="Entrar, crear cuenta o acceso docente">${icon("user", 14)}<span class="hide-sm">Entrar</span></button>`}
         <button class="btn small outline icon-only burger" id="nav-burger" aria-label="Abrir menú">${icon("menu", 18)}</button>
       </div>`;
   },

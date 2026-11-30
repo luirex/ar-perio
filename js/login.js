@@ -63,10 +63,16 @@ function showLoginGate() {
           ? `<p class="hint small">${icon("info", 13)} En este curso es obligatorio entrar con tu cuenta.</p>`
           : `<button type="button" class="lg-link" id="lg-guest">Continuar como invitado</button>`}
         ${Accounts.allowRegistration() ? `<button type="button" class="lg-link strong" id="lg-register">${icon("user-plus", 13)} Crear cuenta</button>` : ""}
+        <button type="button" class="lg-link teacher-link" id="lg-teacher">${icon("graduation-cap", 13)} Acceso docente / administrador</button>
       </div>
     </div>
   </div>`);
   document.body.appendChild(gate);
+  $("#lg-teacher", gate).addEventListener("click", () => {
+    if (window.FB && FB.enabled) { showTeacherLogin(); return; }   // con Firebase: correo + contraseña
+    hideLoginGate();
+    App.setModule("docente");
+  });
   const reg = $("#lg-register", gate);
   if (reg) reg.addEventListener("click", showRegisterGate);
 

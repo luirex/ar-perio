@@ -46,6 +46,7 @@ const ICONS = {
   "log-out": '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',
   eye: '<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+  "eye-off": '<path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 10 8 10 8a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3 8 10 8a9.74 9.74 0 0 0 5.39-1.61"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="m2 2 20 20"/>',
   "refresh-cw": '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M3 21v-5h5"/>',
   user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
   key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>',
@@ -286,3 +287,36 @@ function pickImages({ multiple = false, maxDim = 1100, accept = "image/*" } = {}
     input.click();
   });
 }
+
+
+/* ------------- Ojito «ver contraseña» en todos los campos de contraseña ------------- */
+function addPasswordToggle(input) {
+  if (input.dataset.pw) return;
+  input.dataset.pw = "1";
+  const wrap = document.createElement("span");
+  wrap.className = "pw-wrap";
+  input.parentNode.insertBefore(wrap, input);
+  wrap.appendChild(input);
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "pw-eye";
+  btn.tabIndex = -1;
+  btn.setAttribute("aria-label", "Mostrar contraseña");
+  btn.title = "Mostrar contraseña";
+  btn.innerHTML = icon("eye", 17);
+  btn.addEventListener("click", () => {
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    btn.innerHTML = icon(show ? "eye-off" : "eye", 17);
+    const label = show ? "Ocultar contraseña" : "Mostrar contraseña";
+    btn.setAttribute("aria-label", label);
+    btn.title = label;
+    input.focus();
+  });
+  wrap.appendChild(btn);
+}
+function enhancePasswordFields() {
+  document.querySelectorAll("input[type=password]:not([data-pw])").forEach(addPasswordToggle);
+}
+new MutationObserver(enhancePasswordFields).observe(document.body, { childList: true, subtree: true });
+enhancePasswordFields();
