@@ -181,7 +181,42 @@
       for (var j = n; j < old; j++) dels.push(col.doc(docId(rk, j)).delete());
       remoteN[rk] = n;
       return Promise.all(dels);
-    }).catch(warn('No se pudo sincronizar ' + key));
+    }).then(function () { return true; })
+      .catch(function (e) { warn('No se pudo sincronizar ' + key)(e); return false; });
+  }
+
+  /* ---- Copia local de seguridad por contexto (clase) ----
+   * Si al cambiar de perfil no se logra confirmar la subida del contenido actual, se guarda
+   * aquí para NO perderlo; se recupera al volver a ese perfil. */
+  var STASH = 'arperio_stash:';
+  function stashName(ctx, k) { return STASH + (ctx || '_general') + ':' + k; }
+  function stashPut(ctx, k, data) { try { localStorage.setItem(stashName(ctx, k), data); return true; } catch (e) { return false; } }
+  function stashGet(ctx, k) { try { return localStorage.getItem(stashName(ctx, k)); } catch (e) { return null; } }
+  function stashDrop(ctx, k) { try { localStorage.removeItem(stashName(ctx, k)); } catch (e) {} }
+  function withTimeout(p, ms) {
+    return Promise.race([p, new Promise(function (res) { setTimeout(function () { res(false); }, ms); })]);
+  }
+
+  /* Antes de abandonar el contexto actual: confirma que su contenido está en la nube
+   * (o, si no se puede, lo guarda en una copia local). ok:false = no hay forma de conservarlo. */
+  function secureContext() {
+    var ctx = FB.ctx || '', usedStash = false;
+    var jobs = Object.keys(SHARED_KEYS).map(function (k) {
+      var local = null;
+      try { local = localStorage.getItem(PREFIX + k); } catch (e) {}
+      if (!local) return Promise.resolve(true);
+      var r = assemble(remoteKeyOf(k));
+      if (r && (r.data === local || r.ts > getMeta(k))) { stashDrop(ctx, k); return Promise.resolve(true); }   // ya está en la nube (o allí es más nuevo)
+      var ts = Date.now(); setMeta(k, ts);
+      return withTimeout(write(k, local, ts), 10000).then(function (ok) {
+        if (ok) { stashDrop(ctx, k); return true; }
+        if (stashPut(ctx, k, local)) { usedStash = true; return true; }
+        return false;
+      });
+    });
+    return Promise.all(jobs).then(function (rs) {
+      return { ok: rs.every(Boolean), local: usedStash };
+    });
   }
 
   /* ============================ Lectura (nube → local) ============================ */
@@ -326,7 +361,16 @@
     var keep = (want === 'c:' && (have === null || have === 'none')) || (want === 'none' && have !== null && have.indexOf('c:cl') !== 0);
     try {
       if (!keep) {
-        Object.keys(SHARED_KEYS).forEach(function (k) { localStorage.removeItem(PREFIX + k); localStorage.removeItem(META + k); });
+        var haveCtx = (have && have.indexOf('c:') === 0) ? have.slice(2) : null;
+        var wantCtx = want.indexOf('c:') === 0 ? want.slice(2) : null;
+        Object.keys(SHARED_KEYS).forEach(function (k) {
+          // Antes de descartar la caché se conserva una copia del contexto al que pertenece
+          var cur = localStorage.getItem(PREFIX + k);
+          if (cur && haveCtx !== null && FB.admin) stashPut(haveCtx, k, cur);
+          localStorage.removeItem(PREFIX + k); localStorage.removeItem(META + k);
+          var st = (wantCtx !== null && FB.admin) ? stashGet(wantCtx, k) : null;
+          if (st) localStorage.setItem(PREFIX + k, st);   // recupera lo guardado antes para este perfil
+        });
         try { Content.reload(); RadioBank.reload(); Bus.emit('content'); Bus.emit('radiobank'); } catch (e) {}
       }
       localStorage.setItem(STAMP_KEY, want);
@@ -701,18 +745,25 @@
 
   // Contexto de contenido del administrador: qué clase está viendo/editando (''= contenido general original)
   FB.setContext = function (cid) {
-    if (!FB.admin) return Promise.resolve();
-    return flushAll().then(function () {
-      FB.ctx = cid || '';
+    if (!FB.admin) return Promise.resolve({ ok: true });
+    cid = cid || '';
+    if (cid === (FB.ctx || '')) return Promise.resolve({ ok: true });
+    return flushAll().then(secureContext).then(function (res) {
+      if (!res.ok) {
+        return { error: 'No se pudo guardar el contenido actual (sin conexión o sin espacio). Para no perderlo no se cambió de perfil; reinténtalo con conexión.' };
+      }
+      FB.ctx = cid;
       try { localStorage.setItem(CTX_KEY, FB.ctx); localStorage.setItem(STAMP_KEY, 'c:' + FB.ctx); } catch (e) {}
       Object.keys(SHARED_KEYS).forEach(function (k) {
-        var r = assemble(remoteKeyOf(k));
+        var r = assemble(remoteKeyOf(k)), st = r ? null : stashGet(FB.ctx, k);
         try {
           if (r) { localStorage.setItem(PREFIX + k, r.data); setMeta(k, r.ts); }
+          else if (st) { localStorage.setItem(PREFIX + k, st); FB.push(k, st); }   // recupera la copia local y la sube
           else { localStorage.removeItem(PREFIX + k); localStorage.removeItem(META + k); }
         } catch (e) {}
         refreshModel(k);
       });
+      return { ok: true, local: res.local };
     });
   };
 

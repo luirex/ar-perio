@@ -3,6 +3,14 @@
  * el navegador), banco de radiografías, desafíos, banco de preguntas,
  * resultados del estudiante y ajustes (código de acceso, exportar/importar). */
 
+/** ¿El perfil/clase activo no tiene contenido propio todavía? */
+function contentLooksEmpty() {
+  const d = Content.data || {};
+  const n = (v) => (Array.isArray(v) ? v.length : v && typeof v === "object" ? Object.keys(v).length : 0);
+  return !(n(d.customCases) || n(d.customChallenges) || n(d.customQuestions) || n(d.learnImages) ||
+    n(d.diagramOverrides) || n(d.topicOverrides) || n(d.customTopics));
+}
+
 function renderTeacher(root) {
   if (!Session.isTeacher()) {
     renderTeacherLogin(root);
@@ -27,12 +35,28 @@ function renderTeacher(root) {
            <option value="">General (original)</option>
            ${FB.classes.map((c) => `<option value="${esc(c.id)}" ${FB.ctx === c.id ? "selected" : ""}>${esc(c.teacher ? c.teacher + " · " + c.name : c.name)}</option>`).join("")}
          </select>
-         <span class="hint">Lo que crees o edites se guarda solo en la clase elegida; sus estudiantes únicamente ven ese contenido.</span>`
+         <span class="hint">Lo que crees o edites se guarda solo en la clase elegida; sus estudiantes únicamente ven ese contenido. El contenido general NO se borra al cambiar de perfil.</span>
+         ${FB.ctx && contentLooksEmpty() ? `<span class="ctx-empty">Este perfil aún no tiene contenido propio. <button class="btn tiny outline" id="ctx-copy">${icon("copy", 12)} Copiar contenido general aquí</button></span>` : ""}`
       : `<span>${icon("users", 14)} Tu clase: <b>${esc(FB.className(FB.classId))}</b></span>
          <span class="hint">Solo ves a tus estudiantes y el contenido de tu clase.</span>`}</div>` : ""}
     <div id="teacher-body"></div>`;
     $("#ctx-sel", root)?.addEventListener("change", (e) => {
-      FB.setContext(e.target.value).then(() => paint());
+      const sel = e.target, to = sel.value;
+      sel.disabled = true;
+      // Guarda lo que se esté escribiendo ANTES de cambiar de perfil (evita que caiga en el perfil nuevo)
+      try { $("#teacher-body", root)?._flush?.(); } catch (err) { console.warn(err); }
+      FB.setContext(to).then((r) => {
+        if (r && r.error) toast({ title: "No se cambió de perfil", description: r.error, variant: "destructive" });
+        else if (r && r.local) toast({ title: "Contenido conservado en este navegador", description: "No se pudo confirmar la subida a la nube; se guardó una copia local y se recuperará al volver a ese perfil." });
+        paint();
+      });
+    });
+    $("#ctx-copy", root)?.addEventListener("click", () => {
+      if (!confirm("¿Copiar el contenido GENERAL a este perfil?\n\nSustituye lo que este perfil tenga ahora (si está vacío no pierdes nada).")) return;
+      FB.copyContent("", FB.ctx).then((r) => {
+        if (r && r.error) toast({ title: "No se pudo copiar", description: r.error, variant: "destructive" });
+        else { toast({ title: r && r.copied ? "Contenido general copiado" : "No había contenido general que copiar" }); setTimeout(paint, 1200); }
+      });
     });
     $("#ttabs", root).addEventListener("click", (e) => {
       const b = e.target.closest("[data-tab]");

@@ -12,6 +12,7 @@ const BLK_META = {
   list: { label: "Lista", icon: "list-checks" },
   table: { label: "Tabla", icon: "clipboard-list" },
   note: { label: "Nota destacada", icon: "lightbulb" },
+  img: { label: "Imagen", icon: "image" },
   diagram: { label: "Ilustración", icon: "brush" },
   kv: { label: "Claves / definiciones", icon: "book-open" },
   compare: { label: "Tabla comparativa", icon: "clipboard-list" },
@@ -87,6 +88,19 @@ function learnBlockEditor(b, i, n) {
         </div>`).join("")}
         <button class="btn tiny ghost" data-cra="${i}">${icon("plus", 13)} Añadir fila</button>`;
       break;
+    case "img":
+      field = `${b.src ? `<div class="blk-img-prev"><img src="${b.src}" alt=""></div>` : `<p class="blk-hint">Sin imagen.</p>`}
+        <div class="blk-img-row">
+          <button class="btn tiny outline" data-bimg="${i}">${icon("upload", 13)} ${b.src ? "Cambiar imagen" : "Elegir imagen"}</button>
+          <label class="field inline"><span>Tamaño</span>
+            <select class="select" data-bi="${i}" data-f="size">
+              <option value="sm" ${b.size === "sm" ? "selected" : ""}>Pequeña</option>
+              <option value="md" ${!b.size || b.size === "md" ? "selected" : ""}>Mediana</option>
+              <option value="lg" ${b.size === "lg" ? "selected" : ""}>Ancho completo</option>
+            </select></label>
+        </div>
+        <input class="input" value="${esc(b.caption ?? "")}" data-bi="${i}" data-f="caption" placeholder="Pie de foto (opcional)">`;
+      break;
     case "diagram":
       field = `<input class="input" value="${esc(b.caption ?? "")}" data-bi="${i}" data-f="caption" placeholder="Pie de la ilustración">
         <p class="blk-hint">La imagen se sustituye en la sección «Ilustraciones del tema» de esta misma pestaña.</p>`;
@@ -94,7 +108,7 @@ function learnBlockEditor(b, i, n) {
     default:
       field = `<p class="blk-hint">Este bloque no es editable aquí.</p>`;
   }
-  return `<div class="blk-card">${head}${field}</div>`;
+  return `<div class="blk-card" data-bcard="${i}">${head}${field}</div>`;
 }
 
 /** Editor de una pregunta del tema. */
@@ -147,12 +161,15 @@ function teacherLearnImagesTab(body, repaint) {
   let draftTopic = null;   // tema al que pertenece el draft actual
   let saveTimer = null;
   let pendingSave = false;
+  let activeBlock = null;   // último bloque donde se escribió: ahí se inserta lo nuevo (como el cursor en Word)
+  let pendingFocus = null;  // bloque a enfocar tras repintar
 
   const ensureDraft = () => {
     if (draft && draftTopic === topicId) return;
     const f = findTopic(topicId);
     draft = f ? structuredClone(f.topic) : null;
     draftTopic = topicId;
+    activeBlock = null;
     pendingSave = false;
   };
   const draftPick = () => ({ title: draft.title, summary: draft.summary, blocks: draft.blocks, quiz: draft.quiz });
@@ -187,6 +204,7 @@ function teacherLearnImagesTab(body, repaint) {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(flushSave, 650);
   };
+  body._flush = () => flushSave();   // el panel lo llama antes de cambiar de perfil
   const saveNow = () => {
     clearTimeout(saveTimer);
     if (!draft || draftTopic !== topicId) return;
@@ -223,7 +241,57 @@ function teacherLearnImagesTab(body, repaint) {
     }
   };
 
+  /** Inserta un bloque justo después del bloque activo (o al final). */
+  const insertBlock = (blk) => {
+    const at = activeBlock !== null && activeBlock < draft.blocks.length ? activeBlock + 1 : draft.blocks.length;
+    draft.blocks.splice(at, 0, blk);
+    activeBlock = at;
+    pendingFocus = at;
+    saveNow();
+    paint();
+  };
+  const markActive = () => {
+    $$(".tt-blocks:not(.tt-quiz) .blk-card", body).forEach((c) => c.classList.toggle("is-active", +c.dataset.bcard === activeBlock));
+    const lbl = $("#ts-where", body);
+    if (lbl) lbl.textContent = activeBlock !== null ? `después del bloque ${activeBlock + 1}` : "al final del tema";
+  };
+  const focusPending = () => {
+    if (pendingFocus === null) return;
+    const card = $(`.tt-blocks:not(.tt-quiz) .blk-card[data-bcard="${pendingFocus}"]`, body);
+    pendingFocus = null;
+    if (!card) return;
+    card.scrollIntoView({ behavior: "smooth", block: "center" });
+    card.querySelector("textarea, input.input")?.focus({ preventScroll: true });
+    markActive();
+  };
+  /** Negrita sobre el texto seleccionado del campo activo (**texto**). */
+  const applyFormat = (kind) => {
+    const el = document.activeElement;
+    if (!el || !body.contains(el) || !el.matches("textarea[data-bi], input.input[data-bi]")) {
+      toast({ title: "Haz clic dentro de un texto", description: "Selecciona unas palabras del párrafo y pulsa Negrita." });
+      return;
+    }
+    const a = el.selectionStart ?? 0, z = el.selectionEnd ?? 0, v = el.value, sel = v.slice(a, z);
+    let out, from, to;
+    if (kind === "bold") {
+      if (sel.startsWith("**") && sel.endsWith("**") && sel.length >= 4) { out = sel.slice(2, -2); }
+      else if (!sel) { out = "****"; }
+      else { out = `**${sel}**`; }
+      from = a; to = a + out.length;
+      if (!sel) { from = to = a + 2; }
+    } else return;
+    el.value = v.slice(0, a) + out + v.slice(z);
+    el.setSelectionRange(from, to);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
   // Listeners delegados UNA sola vez por invocación de la pestaña
+  body.addEventListener("focusin", (e) => {
+    const f = e.target.closest("[data-bi]");
+    if (f) { activeBlock = +f.dataset.bi; markActive(); }
+  });
+  // Los botones del panel lateral no quitan el foco del texto (como la cinta de Word)
+  body.addEventListener("mousedown", (e) => { if (e.target.closest(".tt-side button")) e.preventDefault(); });
   body.addEventListener("input", (e) => {
     const tt = e.target.closest("[data-bi],[data-qi],[data-tt]");
     if (tt) { applyField(tt); return; }
@@ -425,16 +493,40 @@ function teacherLearnImagesTab(body, repaint) {
     const bad = e.target.closest("[data-badd]");
     if (bad) {
       ensureDraft();
-      if (draft) {
-        const t = bad.dataset.badd;
-        draft.blocks.push(t === "p" ? { type: "p", text: "" }
+      if (!draft) return;
+      const t = bad.dataset.badd;
+      let blk;
+      if (t === "img") {
+        const srcs = await pickImages({ multiple: false, maxDim: 1400 });
+        if (!srcs.length) return;
+        blk = { type: "img", src: srcs[0], caption: "", size: "md" };
+      } else {
+        blk = t === "p" ? { type: "p", text: "" }
           : t === "list" ? { type: "list", items: [""], ordered: false }
-          : t === "note" ? { type: "note", tone: "tip", text: "" }
-          : { type: "kv", title: "", items: [{ k: "", v: "" }] });
-        saveNow();
-        paint();
-        $(".tt-blocks", body)?.lastElementChild?.scrollIntoView({ behavior: "smooth", block: "center" });
+          : t === "olist" ? { type: "list", items: [""], ordered: true }
+          : t === "note" ? { type: "note", tone: bad.dataset.tone || "tip", text: "" }
+          : t === "table" ? { type: "table", headers: ["Columna 1", "Columna 2"], rows: [["", ""], ["", ""]] }
+          : t === "compare" ? { type: "compare", columns: ["Opción A", "Opción B"], rows: [["", "", ""]] }
+          : { type: "kv", title: "", items: [{ k: "", v: "" }] };
       }
+      insertBlock(blk);
+      return;
+    }
+    const bimg = e.target.closest("[data-bimg]");
+    if (bimg) {
+      ensureDraft();
+      const i = +bimg.dataset.bimg;
+      const srcs = await pickImages({ multiple: false, maxDim: 1400 });
+      if (srcs.length && draft?.blocks[i]) { draft.blocks[i].src = srcs[0]; activeBlock = i; pendingFocus = i; saveNow(); paint(); }
+      return;
+    }
+    const fmt = e.target.closest("[data-fmt]");
+    if (fmt) { applyFormat(fmt.dataset.fmt); return; }
+    const goto = e.target.closest("[data-goto]");
+    if (goto) {
+      activeBlock = +goto.dataset.goto;
+      pendingFocus = activeBlock;
+      focusPending();
       return;
     }
     const kvd = e.target.closest("[data-kvd]");
@@ -552,6 +644,46 @@ function teacherLearnImagesTab(body, repaint) {
       if (applyTopicOverride(raw).blocks.some((b) => b.type === "diagram" && DIAGRAMS[b.id])) topicsWithDiags.push(raw);
     }));
 
+
+    // Panel lateral de herramientas (estilo Word): solo existe mientras el docente edita
+    const sidePanel = (editing && Session.isTeacher()) ? `
+    <aside class="tt-side card" aria-label="Herramientas de edición">
+      <div class="ts-head">${icon("pencil", 14)} <b>Herramientas</b>
+        <span class="tt-saved" id="tt-saved">${icon("check-circle", 13)} Guardado</span></div>
+      <p class="ts-where">Insertar <b id="ts-where">${activeBlock !== null ? `después del bloque ${activeBlock + 1}` : "al final del tema"}</b></p>
+      <p class="ts-sec">Insertar</p>
+      <div class="ts-grid">
+        <button class="ts-btn" data-badd="p" title="Párrafo de texto">${icon("pencil", 15)}<span>Párrafo</span></button>
+        <button class="ts-btn" data-badd="list" title="Lista con viñetas">${icon("list-checks", 15)}<span>Lista</span></button>
+        <button class="ts-btn" data-badd="olist" title="Lista numerada"><b class="ts-ic">1.</b><span>Numerada</span></button>
+        <button class="ts-btn" data-badd="img" title="Imagen dentro del texto">${icon("image", 15)}<span>Imagen</span></button>
+        <button class="ts-btn" data-badd="table" title="Tabla">${icon("clipboard-list", 15)}<span>Tabla</span></button>
+        <button class="ts-btn" data-badd="compare" title="Tabla comparativa">${icon("clipboard-list", 15)}<span>Comparar</span></button>
+        <button class="ts-btn" data-badd="kv" title="Cuadro de claves / definiciones">${icon("book-open", 15)}<span>Claves</span></button>
+        <button class="ts-btn" data-pdf-import title="Convertir un PDF en bloques">${icon("upload", 15)}<span>Desde PDF</span></button>
+      </div>
+      <p class="ts-sec">Notas destacadas</p>
+      <div class="ts-row">
+        <button class="ts-chip tip" data-badd="note" data-tone="tip">Consejo</button>
+        <button class="ts-chip clinical" data-badd="note" data-tone="clinical">Clínica</button>
+        <button class="ts-chip warn" data-badd="note" data-tone="warn">Precaución</button>
+      </div>
+      <p class="ts-sec">Formato</p>
+      <div class="ts-row"><button class="ts-chip fmt" data-fmt="bold" title="Negrita del texto seleccionado"><b>N</b> Negrita</button></div>
+      <p class="ts-sec">Evaluación</p>
+      <div class="ts-row"><button class="ts-chip" data-qadd>${icon("plus", 12)} Pregunta</button></div>
+      <p class="ts-sec">Esquema del tema (${draft?.blocks.length ?? 0})</p>
+      <div class="ts-outline">
+        ${(draft?.blocks ?? []).map((b, i) => {
+          const m = BLK_META[b.type] ?? { label: b.type, icon: "info" };
+          const txt = (b.text ?? b.title ?? b.caption ?? (b.items?.[0]?.k ?? b.items?.[0]) ?? "");
+          return `<button class="ts-ol ${i === activeBlock ? "on" : ""}" data-goto="${i}" title="Ir a este bloque"><span class="n">${i + 1}</span><span class="t">${esc(m.label)}${txt && typeof txt === "string" ? " · " + esc(txt.slice(0, 28)) : ""}</span></button>`;
+        }).join("") || '<p class="hint">Sin bloques todavía.</p>'}
+      </div>
+      <div class="ts-foot">
+        <button class="btn small primary block" data-tt-done>${icon("check-circle", 14)} He terminado</button>
+      </div>
+    </aside>` : "";
     // Tarjeta del editor de TEXTO de la lección
     const textCard = `
     <div class="card pad mb" id="tt-card">
@@ -578,22 +710,14 @@ function teacherLearnImagesTab(body, repaint) {
           <textarea class="textarea" rows="2" data-tt="summary" placeholder="Resumen del tema…">${esc(draft?.summary ?? "")}</textarea></label>
         <p class="blk-sec">${icon("book-open", 13)} Bloques de contenido (${draft?.blocks.length ?? 0})</p>
         <div class="tt-blocks">${(draft?.blocks ?? []).map((b, i) => learnBlockEditor(b, i, draft.blocks.length)).join("")}</div>
-        <div class="btn-row">
-          <button class="btn tiny ghost" data-badd="p">${icon("plus", 13)} Párrafo</button>
-          <button class="btn tiny ghost" data-badd="list">${icon("plus", 13)} Lista</button>
-          <button class="btn tiny ghost" data-badd="note">${icon("plus", 13)} Nota</button>
-          <button class="btn tiny ghost" data-badd="kv">${icon("plus", 13)} Claves</button>
-          <button class="btn tiny primary" data-pdf-import>${icon("upload", 13)} Importar desde PDF</button>
-        </div>
+        <p class="hint small">Usa el <b>panel de herramientas</b> (a la derecha) para insertar párrafos, listas, notas, tablas, imágenes y preguntas.</p>
         <p class="blk-sec mt">${icon("list-checks", 13)} Preguntas del tema (${draft?.quiz.length ?? 0})</p>
         <div class="tt-blocks tt-quiz">${(draft?.quiz ?? []).map((q, i) => learnQuizEditor(q, i, draft.quiz.length)).join("") || '<p class="hint">Este tema no tiene preguntas propias.</p>'}</div>
-        <button class="btn tiny ghost" data-qadd>${icon("plus", 13)} Añadir pregunta</button>
         <p class="hint small mt">Las preguntas que añadas desde el <b>Banco de preguntas</b> se muestran además al final del tema.</p>
         <div class="btn-row mt">
           <button class="btn small primary" data-tt-done>${icon("check-circle", 14)} He terminado</button>
           ${isCustom ? `<button class="btn small ghost danger-text" data-tt-delete>${icon("trash", 13)} Eliminar tema</button>` : ""}
           ${!isCustom && over ? `<button class="btn small ghost danger-text" data-tt-restore>${icon("refresh-cw", 13)} Restaurar texto original</button>` : ""}
-          <span class="tt-saved" id="tt-saved">${icon("check-circle", 13)} Guardado</span>
         </div>
         <p class="hint small">${isCustom
           ? "Guardado automático: cada cambio se guarda solo y es visible al instante para el estudiante. Con «Eliminar tema» lo borras por completo."
@@ -642,7 +766,7 @@ function teacherLearnImagesTab(body, repaint) {
         <button class="btn small ghost" data-nt-cancel>Cancelar</button>
       </div>
     </div>` : ""}
-    ${textCard}
+    ${sidePanel ? `<div class="tt-layout"><div class="tt-main">${textCard}</div>${sidePanel}</div>` : textCard}
     ${imgs.length === 0 ? `
     <div class="card pad dashed"><p class="hint">Este tema aún no tiene fotos añadidas. Sube imágenes JPG o PNG:
     se optimizan automáticamente (máx. 1400 px) y aparecen de inmediato para el estudiante.</p></div>` : `
@@ -734,7 +858,9 @@ function teacherLearnImagesTab(body, repaint) {
         }).join("")}
       </div>` : ""}
     </div>` : ""}`;
-    $("#lp-topic", body).addEventListener("change", (e) => { flushSave(); topicId = e.target.value; paint(); });
+    $("#lp-topic", body).addEventListener("change", (e) => { flushSave(); activeBlock = null; topicId = e.target.value; paint(); });
+    markActive();
+    focusPending();
   };
   paint();
 }

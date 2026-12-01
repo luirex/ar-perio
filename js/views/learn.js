@@ -61,6 +61,14 @@ function learnBlock(b, topicId) {
       return `<figure class="learn-diagram">${(DIAGRAMS[b.id] || (() => ""))()}
         ${b.caption ? `<figcaption>${esc(b.caption)}</figcaption>` : ""}</figure>`;
     }
+    case "img": {
+      if (!b.src) return "";
+      const sz = b.size === "sm" || b.size === "lg" ? b.size : "md";
+      return `<figure class="learn-imgblock size-${sz}" title="Ampliar imagen">
+        <div class="lib-wrap"><img src="${b.src}" alt="${esc(b.caption || "Imagen del tema")}" loading="lazy"></div>
+        ${b.caption ? `<figcaption>${esc(b.caption)}</figcaption>` : ""}
+      </figure>`;
+    }
     case "kv":
       return `<div class="kv-box"><p class="kv-title">${esc(b.title)}</p>
         ${b.items.map((it) => `<div class="kv-row"><span class="k">${mdInline(it.k)}</span><span class="v">${mdInline(it.v)}</span></div>`).join("")}</div>`;
@@ -178,6 +186,8 @@ function renderLearn(root) {
       if (ov) openLightbox(ov.src, ov.caption || "");
       return;
     }
+    const ib = e.target.closest(".learn-imgblock");
+    if (ib) { const im = ib.querySelector("img"); if (im) openLightbox(im.src, ib.querySelector("figcaption")?.textContent || ""); return; }
     const f = e.target.closest("[data-lpimg]");
     if (!f) return;
     const found = findTopic(activeTopicId);
