@@ -65,33 +65,45 @@ function linesToBlocks(lines) {
   const isHead = (l) => l.size > body * 1.12 ||
     (l.text.length < 70 && !/[.;,]$/.test(l.text) && (l.bold || (/^[A-ZÁÉÍÓÚÑ0-9 ·:\-]+$/.test(l.text) && l.text.length > 3)) && !BULLET.test(l.text) && !KV_RX.test(l.text));
   const blocks = [];
-  let para = null, list = null, kv = null, prev = null;
+  let para = null, list = null, kv = null, prev = null, head = null;
+  const takeHead = () => { const h = head; head = null; return h; };
   const flush = () => {
-    if (para) blocks.push({ type: "p", text: para.join(" ").replace(/-\s+(?=[a-záéíóúñ])/g, "").trim() });
-    if (list) blocks.push({ type: "list", items: list.items, ordered: list.ordered });
-    if (kv) blocks.push(kv.items.length >= 2 ? { type: "kv", title: kv.title, items: kv.items }
-      : { type: "p", text: `**${kv.items[0].k}:** ${kv.items[0].v}` });
+    if (para) {
+      const h = takeHead(), txt = para.join(" ").replace(/-\s+(?=[a-záéíóúñ])/g, "").trim();
+      blocks.push({ type: "p", text: h ? `**${h}.** ${txt}` : txt });
+    } else if (list) {
+      const h = takeHead(); if (h) blocks.push({ type: "p", text: `**${h}**` });
+      blocks.push({ type: "list", items: list.items, ordered: list.ordered });
+    } else if (kv) {
+      blocks.push({ type: "kv", title: kv.title || takeHead() || "Claves", items: kv.items });
+      head = null;
+    }
     para = list = kv = null;
   };
+  const flushHead = () => { if (head) { blocks.push({ type: "p", text: `**${head}**` }); head = null; } };
+  const isKV = (l) => {
+    if (!l || BULLET.test(l.text) || NOTE_RX.test(l.text)) return false;
+    const m = l.text.match(KV_RX);
+    return !!m && m[2].length > 3 && m[1].trim().split(/\s+/).length <= 5 && !/[.;]$/.test(m[1]);
+  };
   let pendingKeys = null;
-  for (const l of lines) {
-    const t = l.text;
+  for (let n = 0; n < lines.length; n++) {
+    const l = lines[n], t = l.text, nx = lines[n + 1];
     const gap = prev && prev.page === l.page ? prev.y - l.y : 0;
     const newPara = gap > l.size * 1.7;
     prev = l;
-    if (KEYS_RX.test(t)) { flush(); pendingKeys = t.replace(/:$/, ""); continue; }
-    if (isHead(l)) {
-      flush();
-      blocks.push({ type: "p", text: `**${t.replace(/\s*:$/, "")}**` });
+    if (KEYS_RX.test(t)) { flush(); flushHead(); pendingKeys = t.replace(/:$/, ""); continue; }
+    if (isHead(l) && !isKV(l)) {
+      flush(); flushHead();
+      head = t.replace(/\s*:$/, "");
       continue;
     }
     const nm = t.match(NOTE_RX);
     if (nm) {
-      flush();
+      flush(); flushHead();
       const w = nm[1].toLowerCase();
       const tone = /precauci|advertencia|atenci|cuidado/.test(w) ? "warn" : /cl[ií]nic/.test(w) ? "clinical" : "tip";
       blocks.push({ type: "note", tone, text: nm[2] });
-      para = null; blocks._note = blocks[blocks.length - 1];
       continue;
     }
     const bm = t.match(BULLET);
@@ -102,25 +114,23 @@ function linesToBlocks(lines) {
       list.items.push(t.replace(BULLET, ""));
       continue;
     }
-    const km = t.match(KV_RX);
-    if (km && (pendingKeys || kv) && km[2].length > 3) {
+    // Término: definición → bloque «Claves» (término = título de la fila, definición = su texto)
+    if (isKV(l) && (kv || pendingKeys || isKV(nx))) {
       if (para || list) flush();
       if (!kv) { kv = { title: pendingKeys ?? "", items: [] }; pendingKeys = null; }
+      const km = t.match(KV_RX);
       kv.items.push({ k: km[1].trim(), v: km[2].trim() });
       continue;
     }
-    // Continuación de lista / clave / nota anterior (línea envuelta)
     if (list && !newPara && list.items.length) { list.items[list.items.length - 1] += " " + t; continue; }
     if (kv && !newPara) { kv.items[kv.items.length - 1].v += " " + t; continue; }
     const last = blocks[blocks.length - 1];
-    if (!para && !list && !kv && last?.type === "note" && !newPara) { last.text += " " + t; continue; }
+    if (!para && !list && !kv && !head && last?.type === "note" && !newPara) { last.text += " " + t; continue; }
     if (para && newPara) flush();
     if (list || kv) flush();
     (para ??= []).push(t);
   }
-  flush();
-  delete blocks._note;
-  // Un bloque de claves sin KEYS_RX: ≥3 párrafos cortos "término: definición" consecutivos → no se infiere (se dejan como párrafos)
+  flush(); flushHead();
   return { title, blocks: blocks.filter((b) => (b.text ?? b.items?.length ?? 1)) };
 }
 

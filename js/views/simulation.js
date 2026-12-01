@@ -208,6 +208,22 @@ function buildProbingWorkspace(parent, opts = {}) {
 
 function renderSimulation(root) {
   const ctx = App.simContext;
+  let mode = "sondaje", cur = null;
+  if (!ctx) {
+    const m = html(`<div class="sim-modes">
+      <button class="btn small primary" data-mode="sondaje">${icon("ruler", 14)} Sondaje periodontal</button>
+      <button class="btn small outline" data-mode="curetaje">${icon("crosshair", 14)} Curetaje · raspado y alisado radicular (Gracey)</button></div>`);
+    root.before(m);
+    m.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-mode]"); if (!b || b.dataset.mode === mode) return;
+      mode = b.dataset.mode;
+      $$("[data-mode]", m).forEach((x) => { x.className = "btn small " + (x.dataset.mode === mode ? "primary" : "outline"); });
+      const wsHost = $("#sim-workspace", root);
+      if (mode === "curetaje") { ws.dispose(); cur = buildCurettageWorkspace(wsHost); }
+      else { cur && cur.dispose(); cur = null; ws = mkWs(); }
+    });
+    root._simModes = m;
+  }
   root.innerHTML = `
     ${ctx ? `
     <div class="sim-banner">
@@ -224,12 +240,13 @@ function renderSimulation(root) {
     </div>` : ""}
     <div id="sim-workspace"></div>`;
 
-  const ws = buildProbingWorkspace($("#sim-workspace", root), {
+  const mkWs = () => buildProbingWorkspace($("#sim-workspace", root), {
     conditionId: (ctx && ctx.conditionId) || "sano",
     focusSite: (ctx && ctx.focusSite) || null,
     guideDefault: true,
     onConditionChange: () => {},
   });
+  let ws = mkWs();
 
   const exitBtn = $("#sim-exitfocus", root);
   if (exitBtn) exitBtn.addEventListener("click", () => { App.clearSimContext(); App.setModule("simulacion"); });
@@ -240,5 +257,5 @@ function renderSimulation(root) {
     location.hash = "#" + dest;
   });
 
-  return () => ws.dispose();
+  return () => { cur ? cur.dispose() : ws.dispose(); root._simModes?.remove(); };
 }

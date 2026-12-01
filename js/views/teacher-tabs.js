@@ -400,7 +400,7 @@ function teacherLearnImagesTab(body, repaint) {
       if (draft) { draft.blocks.splice(+bdl.dataset.bdel, 1); saveNow(); paint(); }
       return;
     }
-    if (e.target.closest("[data-pdf-import]")) {
+    if (e.target.closest("[data-pdf-import], #lp-pdf")) {
       const file = await window.PdfLesson.pickPdf();
       if (!file) return;
       toast({ title: "Leyendo PDF…", description: file.name });
@@ -412,6 +412,7 @@ function teacherLearnImagesTab(body, repaint) {
         if (!draft.title && r.title) draft.title = r.title;
         if (!draft.summary) { const p = r.blocks.find((x) => x.type === "p" && !x.text.startsWith("**")); if (p) draft.summary = p.text.slice(0, 160); }
         draft.blocks.push(...r.blocks);
+        editing = true;
         saveNow();
         paint();
         toast({ title: `${r.blocks.length} bloques creados`, description: "Revisa y edita lo que necesites; se guarda automáticamente." });
@@ -615,6 +616,7 @@ function teacherLearnImagesTab(body, repaint) {
             `<option value="${t.id}" ${t.id === topicId ? "selected" : ""}>${esc(t.label)}</option>`).join("")}</optgroup>`).join("")}
         </select>
         <button class="btn primary" id="lp-upload">${icon("upload", 15)} Subir fotos al tema</button>
+        <button class="btn primary" id="lp-pdf">${icon("upload", 15)} Subir PDF al tema</button>
         <button class="btn outline" data-ntoggle>${creating ? icon("x", 15) : icon("file-plus", 15)} ${creating ? "Cerrar nuevo tema" : "Nuevo tema"}</button>
         ${imgs.length ? `<button class="btn outline danger-text" data-lclear="${esc(topicId)}">${icon("trash", 14)} Quitar todas (${imgs.length})</button>` : ""}
       </div>
