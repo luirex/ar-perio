@@ -13,7 +13,6 @@ const BLK_META = {
   table: { label: "Tabla", icon: "clipboard-list" },
   note: { label: "Nota destacada", icon: "lightbulb" },
   diagram: { label: "Ilustración", icon: "brush" },
-  img: { label: "Imagen", icon: "image" },
   kv: { label: "Claves / definiciones", icon: "book-open" },
   compare: { label: "Tabla comparativa", icon: "clipboard-list" },
 };
@@ -87,11 +86,6 @@ function learnBlockEditor(b, i, n) {
           <button class="btn tiny ghost danger-text" data-crd="${i}:${j}" title="Quitar fila">${icon("trash", 13)}</button>
         </div>`).join("")}
         <button class="btn tiny ghost" data-cra="${i}">${icon("plus", 13)} Añadir fila</button>`;
-      break;
-    case "img":
-      field = `${b.src ? `<div class="blk-img-prev"><img src="${b.src}" alt="" style="max-width:100%;max-height:220px;border-radius:8px;display:block;margin-bottom:8px"></div>` : '<p class="hint">Sin imagen todavía.</p>'}
-        <input class="input" value="${esc(b.caption ?? "")}" data-bi="${i}" data-f="caption" placeholder="Pie de imagen (opcional): qué debe observar el estudiante">
-        <div class="btn-row mt"><button class="btn tiny outline" data-bimgpick="${i}">${icon("upload", 13)} ${b.src ? "Cambiar imagen" : "Subir imagen"}</button></div>`;
       break;
     case "diagram":
       field = `<input class="input" value="${esc(b.caption ?? "")}" data-bi="${i}" data-f="caption" placeholder="Pie de la ilustración">
@@ -406,28 +400,30 @@ function teacherLearnImagesTab(body, repaint) {
       if (draft) { draft.blocks.splice(+bdl.dataset.bdel, 1); saveNow(); paint(); }
       return;
     }
-    const bip = e.target.closest("[data-bimgpick]");
-    if (bip) {
-      const idx = +bip.dataset.bimgpick;
-      pickImages({ multiple: false, maxDim: 1400 }).then((srcs) => {
-        if (!srcs || !srcs[0]) return;
+    if (e.target.closest("[data-pdf-import]")) {
+      const file = await window.PdfLesson.pickPdf();
+      if (!file) return;
+      toast({ title: "Leyendo PDF…", description: file.name });
+      try {
+        const r = await window.PdfLesson.importPdfToBlocks(file);
+        if (!r.blocks.length) throw new Error("No se encontró contenido utilizable.");
         ensureDraft();
-        if (draft && draft.blocks[idx]) { draft.blocks[idx].src = srcs[0]; saveNow(); paint(); }
-      });
+        if (!draft) return;
+        if (!draft.title && r.title) draft.title = r.title;
+        if (!draft.summary) { const p = r.blocks.find((x) => x.type === "p" && !x.text.startsWith("**")); if (p) draft.summary = p.text.slice(0, 160); }
+        draft.blocks.push(...r.blocks);
+        saveNow();
+        paint();
+        toast({ title: `${r.blocks.length} bloques creados`, description: "Revisa y edita lo que necesites; se guarda automáticamente." });
+        $(".tt-blocks", body)?.children[draft.blocks.length - r.blocks.length]?.scrollIntoView({ behavior: "smooth", block: "start" });
+      } catch (err) {
+        toast({ title: "No se pudo importar el PDF", description: String(err.message ?? err) });
+      }
       return;
     }
     const bad = e.target.closest("[data-badd]");
     if (bad) {
       ensureDraft();
-      if (draft && bad.dataset.badd === "img") {
-        pickImages({ multiple: false, maxDim: 1400 }).then((srcs) => {
-          if (!srcs || !srcs[0]) return;
-          draft.blocks.push({ type: "img", src: srcs[0], caption: "" });
-          saveNow(); paint();
-          $(".tt-blocks", body)?.lastElementChild?.scrollIntoView({ behavior: "smooth", block: "center" });
-        });
-        return;
-      }
       if (draft) {
         const t = bad.dataset.badd;
         draft.blocks.push(t === "p" ? { type: "p", text: "" }
@@ -586,7 +582,7 @@ function teacherLearnImagesTab(body, repaint) {
           <button class="btn tiny ghost" data-badd="list">${icon("plus", 13)} Lista</button>
           <button class="btn tiny ghost" data-badd="note">${icon("plus", 13)} Nota</button>
           <button class="btn tiny ghost" data-badd="kv">${icon("plus", 13)} Claves</button>
-          <button class="btn tiny ghost" data-badd="img">${icon("plus", 13)} Imagen</button>
+          <button class="btn tiny primary" data-pdf-import>${icon("upload", 13)} Importar desde PDF</button>
         </div>
         <p class="blk-sec mt">${icon("list-checks", 13)} Preguntas del tema (${draft?.quiz.length ?? 0})</p>
         <div class="tt-blocks tt-quiz">${(draft?.quiz ?? []).map((q, i) => learnQuizEditor(q, i, draft.quiz.length)).join("") || '<p class="hint">Este tema no tiene preguntas propias.</p>'}</div>

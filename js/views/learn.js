@@ -61,12 +61,6 @@ function learnBlock(b, topicId) {
       return `<figure class="learn-diagram">${(DIAGRAMS[b.id] || (() => ""))()}
         ${b.caption ? `<figcaption>${esc(b.caption)}</figcaption>` : ""}</figure>`;
     }
-    case "img":
-      if (!b.src) return "";
-      return `<figure class="learn-diagram learn-diagram-custom" data-blkimg title="Ampliar imagen">
-        <div class="dia-imgwrap"><img src="${esc(b.src)}" alt="${esc(b.caption || "")}" loading="lazy"></div>
-        ${b.caption ? `<figcaption>${esc(b.caption)}</figcaption>` : ""}
-      </figure>`;
     case "kv":
       return `<div class="kv-box"><p class="kv-title">${esc(b.title)}</p>
         ${b.items.map((it) => `<div class="kv-row"><span class="k">${mdInline(it.k)}</span><span class="v">${mdInline(it.v)}</span></div>`).join("")}</div>`;
@@ -177,12 +171,6 @@ function renderLearn(root) {
 
   // Galería e ilustraciones del docente: ampliar a pantalla completa (lightbox)
   $("#learn-content", root).addEventListener("click", (e) => {
-    const bimg = e.target.closest("[data-blkimg]");
-    if (bimg) {
-      const im = bimg.querySelector("img");
-      if (im) openLightbox(im.getAttribute("src"), bimg.querySelector("figcaption")?.textContent || "");
-      return;
-    }
     const dia = e.target.closest("[data-diaview]");
     if (dia) {
       const fd = findTopic(activeTopicId);
