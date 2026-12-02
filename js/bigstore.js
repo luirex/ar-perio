@@ -124,8 +124,21 @@ const BigStore = (() => {
     return db ? idb("readonly", (s) => s.get(id)) : null;
   };
 
+  /** Espera a que el valor esté escrito de verdad en IndexedDB y lo comprueba leyéndolo de vuelta. */
+  const commit = async (name) => {
+    await ready0;
+    if (!ok || !db) { try { return localStorage.getItem(name) !== null; } catch (e) { return false; } }
+    for (let i = 0; i < 40 && dirty[name] !== undefined; i++) { flush(); await new Promise((r) => setTimeout(r, 150)); }
+    if (dirty[name] !== undefined) return false;
+    await new Promise((r) => setTimeout(r, 60));   // deja terminar la escritura en curso
+    try {
+      const stored = await idb("readonly", (s) => s.get(name));
+      return mem[name] === undefined ? true : stored === mem[name];
+    } catch (e) { return false; }
+  };
+
   const api = {
-    onFail: null,
+    onFail: null, commit,
     listCopies, readCopy,
     ready, isBig, getRaw, setRaw, delRaw, names,
     get: (key) => getRaw(P + key), set: (key, v) => setRaw(P + key, v), del: (key) => delRaw(P + key),

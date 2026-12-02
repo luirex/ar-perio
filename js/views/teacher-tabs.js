@@ -435,8 +435,32 @@ function teacherLearnImagesTab(body, repaint) {
       $("#tt-card", body)?.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
+    const tts = e.target.closest("[data-tt-save]");
+    if (tts) {
+      const btns = $$("[data-tt-save]", body);
+      btns.forEach((b) => { b.disabled = true; });
+      saveNow();
+      const localOk = await BigStore.commit("arperio:content");
+      const cloudOn = !!(window.FB && FB.enabled && FB.role === "teacher");
+      const cloudOk = cloudOn ? await FB.flush() : true;
+      btns.forEach((b) => { b.disabled = false; });
+      const saved = Content.isCustomTopic(topicId) || !!Content.topicOverride(topicId);
+      if (localOk && cloudOk && saved) {
+        toast({ title: "Cambios guardados", description: cloudOn ? "Confirmado en este navegador y en la nube." : "Confirmado en este navegador." });
+        flashSaved();
+      } else {
+        toast({
+          title: "No se pudo confirmar el guardado",
+          description: !localOk ? "El navegador no confirmó la escritura. Exporta el contenido desde Ajustes para tener un respaldo."
+            : !cloudOk ? "Quedó guardado en este navegador, pero la nube no confirmó (¿sin conexión?). Se reintentará solo."
+            : "No hay cambios de texto para guardar en este tema.",
+          variant: "destructive",
+        });
+      }
+      return;
+    }
     const ttd = e.target.closest("[data-tt-done]");
-    if (ttd) { flushSave(); editing = false; paint(); return; }
+    if (ttd) { flushSave(); await BigStore.commit("arperio:content"); editing = false; paint(); return; }
     const ttr = e.target.closest("[data-tt-restore]");
     if (ttr && confirm("¿Restaurar el TEXTO ORIGINAL del programa en este tema?\nSe perderán tus ediciones de texto (las fotos y las ilustraciones reemplazadas se conservan).")) {
       clearTimeout(saveTimer);
@@ -681,7 +705,8 @@ function teacherLearnImagesTab(body, repaint) {
         }).join("") || '<p class="hint">Sin bloques todavía.</p>'}
       </div>
       <div class="ts-foot">
-        <button class="btn small primary block" data-tt-done>${icon("check-circle", 14)} He terminado</button>
+        <button class="btn small primary block mb" data-tt-save>${icon("save", 14)} Guardar cambios</button>
+        <button class="btn small outline block" data-tt-done>${icon("check-circle", 14)} He terminado</button>
       </div>
     </aside>` : "";
     // Tarjeta del editor de TEXTO de la lección
@@ -715,7 +740,8 @@ function teacherLearnImagesTab(body, repaint) {
         <div class="tt-blocks tt-quiz">${(draft?.quiz ?? []).map((q, i) => learnQuizEditor(q, i, draft.quiz.length)).join("") || '<p class="hint">Este tema no tiene preguntas propias.</p>'}</div>
         <p class="hint small mt">Las preguntas que añadas desde el <b>Banco de preguntas</b> se muestran además al final del tema.</p>
         <div class="btn-row mt">
-          <button class="btn small primary" data-tt-done>${icon("check-circle", 14)} He terminado</button>
+          <button class="btn small primary" data-tt-save>${icon("save", 14)} Guardar cambios</button>
+          <button class="btn small outline" data-tt-done>${icon("check-circle", 14)} He terminado</button>
           ${isCustom ? `<button class="btn small ghost danger-text" data-tt-delete>${icon("trash", 13)} Eliminar tema</button>` : ""}
           ${!isCustom && over ? `<button class="btn small ghost danger-text" data-tt-restore>${icon("refresh-cw", 13)} Restaurar texto original</button>` : ""}
         </div>

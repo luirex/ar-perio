@@ -31,6 +31,7 @@
   FB.push = noop;
   FB.start = noop;
   FB.pull = FB.logout = function () { return Promise.resolve(); };
+  FB.flush = function () { return Promise.resolve(true); };
 
   if (!window.firebase || !configured) {
     console.info('[FB] Firebase no configurado: modo local (localStorage).');
@@ -42,9 +43,15 @@
   FB.db = firebase.firestore();
   FB.enabled = true;
 
-  FB.db.enablePersistence({ synchronizeTabs: true }).catch(function (e) {
-    console.warn('[FB] Persistencia offline no disponible:', e.code);
-  });
+  // La persistencia offline de Firestore (caché propia en IndexedDB) provocaba el error
+  // «INTERNAL ASSERTION FAILED: Unexpected state» al iniciar sesión (varias pestañas / caché dañada).
+  // La app ya guarda su contenido localmente, así que se desactiva y se limpia la caché una sola vez.
+  try {
+    if (!localStorage.getItem('arperio_fs_clean1')) {
+      FB.db.clearPersistence().then(function () { try { localStorage.setItem('arperio_fs_clean1', '1'); } catch (e) {} })
+        .catch(function (e) { console.warn('[FB] No se pudo limpiar la caché de Firestore (¿otra pestaña abierta?):', e && e.code); });
+    }
+  } catch (e) {}
 
   var PREFIX = 'arperio:';
   var META = 'arperio_meta:';
@@ -108,6 +115,7 @@
     if (/network/.test(c)) return 'Sin conexión con Firebase. Revisa tu internet.';
     if (CRED_ERR.test(c)) return 'Correo o contraseña incorrectos.';
     if (/permission-denied/.test(c)) return 'Sin permiso. Revisa que las reglas estén publicadas y que tu cuenta de docente esté registrada.';
+    if (e && /INTERNAL ASSERTION FAILED/i.test(e.message || '')) return 'Error interno de conexión. Cierra las demás pestañas de AR PERIO, recarga la página (Ctrl+F5) e inténtalo de nuevo.';
     return (e && e.message) || 'Error inesperado.';
   }
 
@@ -175,6 +183,12 @@
     var jobs = Object.keys(pending).map(flushKey);
     return Promise.race([Promise.all(jobs), new Promise(function (res) { setTimeout(res, 3000); })]);
   }
+
+  /** Envía ya lo pendiente y confirma que la nube lo recibió (true) o no (false). */
+  FB.flush = function () {
+    var jobs = Object.keys(pending).map(flushKey);
+    return withTimeout(Promise.all(jobs).then(function (r) { return r.every(function (x) { return x !== false; }); }), 12000);
+  };
 
   function write(key, json, ts) {
     var c = collectionOf(key), col = db(c), rk = remoteKeyOf(key), parts = chunks(json), n = parts.length;
