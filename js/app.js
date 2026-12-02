@@ -189,7 +189,8 @@ document.addEventListener("DOMContentLoaded", () => {
       App.openMobileMenu(items);
     }
   });
-  App.render();
+  // El contenido con fotos se carga de IndexedDB antes del primer pintado
+  BigStore.ready.then(() => { try { Content.reload(); RadioBank.reload(); } catch (e) { console.error(e); } App.render(); });
   // Puerta de acceso: si el docente creó cuentas y nadie ha entrado aún
   maybeShowLoginGate();
 });

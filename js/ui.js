@@ -244,6 +244,8 @@ function openLightbox(src, caption = "", { radio = false } = {}) {
 
 /** Lee un archivo de imagen y lo reescala (límite maxDim) a dataURL JPEG. */
 function fileToDataURL(file, maxDim = 1100, quality = 0.82) {
+  // Las fotos se guardan en el navegador (≈5 MB en total): se comprimen hasta ~180 KB cada una
+  const TARGET = 180 * 1024;
   return new Promise((resolve, reject) => {
     const fr = new FileReader();
     fr.onerror = () => reject(new Error("No se pudo leer el archivo"));
@@ -251,13 +253,20 @@ function fileToDataURL(file, maxDim = 1100, quality = 0.82) {
       const img = new Image();
       img.onerror = () => reject(new Error("Imagen no válida"));
       img.onload = () => {
-        const k = Math.min(1, maxDim / Math.max(img.width, img.height));
-        const w = Math.max(1, Math.round(img.width * k));
-        const h = Math.max(1, Math.round(img.height * k));
-        const c = document.createElement("canvas");
-        c.width = w; c.height = h;
-        c.getContext("2d").drawImage(img, 0, 0, w, h);
-        resolve(c.toDataURL("image/jpeg", quality));
+        let dim = Math.min(maxDim, 1200), q = Math.min(quality, 0.78), out = "";
+        for (let i = 0; i < 6; i++) {
+          const k = Math.min(1, dim / Math.max(img.width, img.height));
+          const c = document.createElement("canvas");
+          c.width = Math.max(1, Math.round(img.width * k));
+          c.height = Math.max(1, Math.round(img.height * k));
+          const g = c.getContext("2d");
+          g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);   // PNG con transparencia → fondo blanco
+          g.drawImage(img, 0, 0, c.width, c.height);
+          out = c.toDataURL("image/jpeg", q);
+          if (out.length * 0.75 <= TARGET) break;
+          if (q > 0.55) q -= 0.08; else dim = Math.round(dim * 0.82);
+        }
+        resolve(out);
       };
       img.src = fr.result;
     };

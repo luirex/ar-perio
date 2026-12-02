@@ -69,6 +69,10 @@
     if (c === 'progress') return FB.role === 'student' && !!FB.sid && key.split(':')[1] === FB.sid;
     return false;
   }
+  /* Lectura/escritura local de una clave (el contenido pesado vive en IndexedDB vía BigStore) */
+  function lget(key) { return BigStore.isBig(key) ? BigStore.get(key) : localStorage.getItem(PREFIX + key); }
+  function lset(key, v) { if (BigStore.isBig(key)) BigStore.set(key, v); else localStorage.setItem(PREFIX + key, v); }
+  function ldel(key) { if (BigStore.isBig(key)) BigStore.del(key); else localStorage.removeItem(PREFIX + key); }
   function getMeta(key) { return +localStorage.getItem(META + key) || 0; }
   function setMeta(key, ts) { try { localStorage.setItem(META + key, String(ts)); } catch (e) {} }
   function docId(key, i) { return key.replace(/:/g, '~') + '__' + i; }
@@ -190,9 +194,9 @@
    * aquí para NO perderlo; se recupera al volver a ese perfil. */
   var STASH = 'arperio_stash:';
   function stashName(ctx, k) { return STASH + (ctx || '_general') + ':' + k; }
-  function stashPut(ctx, k, data) { try { localStorage.setItem(stashName(ctx, k), data); return true; } catch (e) { return false; } }
-  function stashGet(ctx, k) { try { return localStorage.getItem(stashName(ctx, k)); } catch (e) { return null; } }
-  function stashDrop(ctx, k) { try { localStorage.removeItem(stashName(ctx, k)); } catch (e) {} }
+  function stashPut(ctx, k, data) { return BigStore.setRaw(stashName(ctx, k), data); }
+  function stashGet(ctx, k) { return BigStore.getRaw(stashName(ctx, k)); }
+  function stashDrop(ctx, k) { BigStore.delRaw(stashName(ctx, k)); }
   function withTimeout(p, ms) {
     return Promise.race([p, new Promise(function (res) { setTimeout(function () { res(false); }, ms); })]);
   }
@@ -203,7 +207,7 @@
     var ctx = FB.ctx || '', usedStash = false;
     var jobs = Object.keys(SHARED_KEYS).map(function (k) {
       var local = null;
-      try { local = localStorage.getItem(PREFIX + k); } catch (e) {}
+      try { local = lget(k); } catch (e) {}
       if (!local) return Promise.resolve(true);
       var r = assemble(remoteKeyOf(k));
       if (r && (r.data === local || r.ts > getMeta(k))) { stashDrop(ctx, k); return Promise.resolve(true); }   // ya está en la nube (o allí es más nuevo)
@@ -246,7 +250,7 @@
     if (!r || r.ts <= getMeta(key)) return;
     try { JSON.parse(r.data); } catch (e) { return; }
     try {
-      localStorage.setItem(PREFIX + key, r.data);
+      lset(key, r.data);
       setMeta(key, r.ts);
     } catch (e) { console.warn('[FB] Almacenamiento local lleno al recibir', key); return; }
     changedFirst = true;
@@ -283,10 +287,12 @@
       var k = localStorage.key(i);
       if (k && k.indexOf(PREFIX) === 0) keys.push(k.slice(PREFIX.length));
     }
+    Object.keys(SHARED_KEYS).forEach(function (k) { if (keys.indexOf(k) < 0 && lget(k) !== null) keys.push(k); });
     keys.forEach(function (key) {
       if (collectionOf(key) !== colName || !canWrite(key)) return;
       var r = assemble(remoteKeyOf(key));
-      if (!r || getMeta(key) > r.ts) FB.push(key, localStorage.getItem(PREFIX + key));
+      var cur = lget(key);
+      if (cur !== null && (!r || getMeta(key) > r.ts)) FB.push(key, cur);
     });
   }
 
@@ -365,11 +371,11 @@
         var wantCtx = want.indexOf('c:') === 0 ? want.slice(2) : null;
         Object.keys(SHARED_KEYS).forEach(function (k) {
           // Antes de descartar la caché se conserva una copia del contexto al que pertenece
-          var cur = localStorage.getItem(PREFIX + k);
+          var cur = lget(k);
           if (cur && haveCtx !== null && FB.admin) stashPut(haveCtx, k, cur);
-          localStorage.removeItem(PREFIX + k); localStorage.removeItem(META + k);
+          ldel(k); localStorage.removeItem(META + k);
           var st = (wantCtx !== null && FB.admin) ? stashGet(wantCtx, k) : null;
-          if (st) localStorage.setItem(PREFIX + k, st);   // recupera lo guardado antes para este perfil
+          if (st) lset(k, st);   // recupera lo guardado antes para este perfil
         });
         try { Content.reload(); RadioBank.reload(); Bus.emit('content'); Bus.emit('radiobank'); } catch (e) {}
       }
@@ -561,7 +567,7 @@
       rm.forEach(function (k) { localStorage.removeItem(k); });
       localStorage.removeItem(ROLE_KEY);
       if (FB.ctx) {   // contenido de una clase: se quita del dispositivo (el general del administrador se conserva)
-        Object.keys(SHARED_KEYS).forEach(function (k) { localStorage.removeItem(PREFIX + k); localStorage.removeItem(META + k); });
+        Object.keys(SHARED_KEYS).forEach(function (k) { ldel(k); localStorage.removeItem(META + k); });
         localStorage.setItem(STAMP_KEY, 'none');
         try { Content.reload(); RadioBank.reload(); } catch (e) {}
       }
@@ -757,9 +763,9 @@
       Object.keys(SHARED_KEYS).forEach(function (k) {
         var r = assemble(remoteKeyOf(k)), st = r ? null : stashGet(FB.ctx, k);
         try {
-          if (r) { localStorage.setItem(PREFIX + k, r.data); setMeta(k, r.ts); }
-          else if (st) { localStorage.setItem(PREFIX + k, st); FB.push(k, st); }   // recupera la copia local y la sube
-          else { localStorage.removeItem(PREFIX + k); localStorage.removeItem(META + k); }
+          if (r) { lset(k, r.data); setMeta(k, r.ts); }
+          else if (st) { lset(k, st); FB.push(k, st); }   // recupera la copia local y la sube
+          else { ldel(k); localStorage.removeItem(META + k); }
         } catch (e) {}
         refreshModel(k);
       });

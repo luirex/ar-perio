@@ -14,7 +14,7 @@ const _secure = () => !!(window.FB && FB.enabled);
 
 function loadLS(key, def) {
   try {
-    const raw = localStorage.getItem("arperio:" + key);
+    const raw = BigStore.isBig(key) ? BigStore.get(key) : localStorage.getItem("arperio:" + key);
     return raw === null ? structuredClone(def) : JSON.parse(raw);
   } catch (e) {
     console.warn("AR PERIO: no se pudo leer", key, e);
@@ -23,19 +23,22 @@ function loadLS(key, def) {
 }
 
 function saveLS(key, val) {
-  try {
-    const json = JSON.stringify(val);
-    localStorage.setItem("arperio:" + key, json);
-    if (window.FB) FB.push(key, json);   // espejo en Firebase (si está activo)
-    return true;
-  } catch (e) {
+  const json = JSON.stringify(val);
+  let ok = true;
+  if (BigStore.isBig(key)) ok = BigStore.set(key, json);   // contenido con fotos → IndexedDB
+  else {
+    try { localStorage.setItem("arperio:" + key, json); }
+    catch (e) { ok = false; }
+  }
+  if (window.FB) FB.push(key, json);   // la nube recibe el cambio siempre
+  if (!ok) {
     toast({
       title: "Almacenamiento lleno",
-      description: "El navegador ha agotado el espacio local. Exporta tu contenido e elimina imágenes antiguas.",
+      description: "El navegador agotó el espacio local. Exporta tu contenido y elimina imágenes antiguas.",
       variant: "destructive",
     });
-    return false;
   }
+  return ok;
 }
 
 /** Bus de eventos sencillo para repintar vistas cuando cambian los datos. */
