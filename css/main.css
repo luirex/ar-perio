@@ -1431,3 +1431,6 @@ hr.sep { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
 .learn-layout.nav-hidden .learn-nav { display: none; }
 .learn-pager { display: flex; justify-content: space-between; gap: 10px; margin-top: 18px; flex-wrap: wrap; }
 .learn-pager .btn { max-width: 48%; text-align: left; }
+
+/* Respeta los saltos de línea (Enter) escritos por el docente */
+.learn-p, .learn-note, .kv-row .v, .learn-list li, .table td { white-space: pre-line; }
