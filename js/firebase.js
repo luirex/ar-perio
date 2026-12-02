@@ -41,6 +41,9 @@
   firebase.initializeApp(cfg);
   FB.auth = firebase.auth();
   FB.db = firebase.firestore();
+  // Evita los errores 400 del canal WebChannel (extensiones, antivirus, proxies o redes inestables):
+  // Firestore detecta el problema y pasa solo a «long polling».
+  try { FB.db.settings({ experimentalAutoDetectLongPolling: true, useFetchStreams: false, merge: true }); } catch (e) { console.warn('[FB] settings', e); }
   FB.enabled = true;
 
   // La persistencia offline de Firestore (caché propia en IndexedDB) provocaba el error
@@ -168,7 +171,7 @@
       setMeta(key, ts);
       pending[key] = { json: json, ts: ts };
       clearTimeout(timers[key]);
-      timers[key] = setTimeout(function () { flushKey(key); }, 800);
+      timers[key] = setTimeout(function () { flushKey(key); }, SHARED_KEYS[key] ? 8000 : 800);   // contenido pesado: menos escrituras
     } catch (e) { console.warn('[FB] push', e); }
   };
 
@@ -187,18 +190,26 @@
   /** Envía ya lo pendiente y confirma que la nube lo recibió (true) o no (false). */
   FB.flush = function () {
     var jobs = Object.keys(pending).map(flushKey);
-    return withTimeout(Promise.all(jobs).then(function (r) { return r.every(function (x) { return x !== false; }); }), 12000);
+    return withTimeout(Promise.all(jobs).then(function (r) { return r.every(function (x) { return x !== false; }); }), 40000);
   };
 
   function write(key, json, ts) {
     var c = collectionOf(key), col = db(c), rk = remoteKeyOf(key), parts = chunks(json), n = parts.length;
     var sid = c === 'progress' ? key.split(':')[1] : null, cls = FB.ctx;
-    return Promise.all(parts.map(function (data, i) {
+    var sendPart = function (data, i) {
       var d = { key: rk, i: i, n: n, ts: ts, data: data };
       if (sid) { d.sid = sid; d.cls = FB.classId || ''; }
       else if (cls) d.cls = cls;
       return col.doc(docId(rk, i)).set(d);
-    })).then(function () {
+    };
+    // En grupos de 3 trozos: evita saturar el canal con decenas de MB a la vez
+    var chain = Promise.resolve();
+    for (var g = 0; g < parts.length; g += 3) {
+      (function (from) {
+        chain = chain.then(function () { return Promise.all(parts.slice(from, from + 3).map(function (data, j) { return sendPart(data, from + j); })); });
+      })(g);
+    }
+    return chain.then(function () {
       var old = remoteN[rk] || 0, dels = [];
       for (var j = n; j < old; j++) dels.push(col.doc(docId(rk, j)).delete());
       remoteN[rk] = n;
