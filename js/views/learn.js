@@ -72,9 +72,16 @@ function learnBlock(b, topicId) {
     case "kv":
       return `<div class="kv-box"><p class="kv-title">${esc(b.title)}</p>
         ${b.items.map((it) => `<div class="kv-row"><span class="k">${mdInline(it.k)}</span><span class="v">${mdInline(it.v)}</span></div>`).join("")}</div>`;
-    case "compare":
-      return `<div class="table-wrap"><table class="table compare"><thead><tr><th></th><th>${esc(b.columns[0])}</th><th>${esc(b.columns[1])}</th></tr></thead>
-        <tbody>${b.rows.map((r) => `<tr><td class="cmp-k">${mdInline(r[0])}</td><td>${mdInline(r[1])}</td></tr>`).join("")}</tbody></table></div>`;
+    case "compare": {
+      // Filas de 3 celdas = [criterio, col. 1, col. 2]; filas antiguas de 2 celdas = [col. 1, col. 2] sin criterio
+      const rows = b.rows ?? [];
+      const hasKey = rows.some((r) => r.length >= 3);
+      const head = hasKey ? `<th></th><th>${esc(b.columns[0])}</th><th>${esc(b.columns[1])}</th>` : `<th>${esc(b.columns[0])}</th><th>${esc(b.columns[1])}</th>`;
+      const body = rows.map((r) => hasKey
+        ? `<tr><td class="cmp-k">${mdInline(r[0] ?? "")}</td><td>${mdInline(r[1] ?? "")}</td><td>${mdInline(r[2] ?? "")}</td></tr>`
+        : `<tr><td>${mdInline(r[0] ?? "")}</td><td>${mdInline(r[1] ?? "")}</td></tr>`).join("");
+      return `<div class="table-wrap"><table class="table compare"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+    }
     default:
       return "";
   }
@@ -82,7 +89,9 @@ function learnBlock(b, topicId) {
 
 function renderLearn(root) {
   let activeTopicId = LEARN_CATEGORIES[0].topics[0].id;
-  root.innerHTML = `<div class="learn-layout">
+  let navHidden = false;
+  try { navHidden = localStorage.getItem("arperio_learn_nav_hidden") === "1"; } catch (e) {}
+  root.innerHTML = `<div class="learn-layout ${navHidden ? "nav-hidden" : ""}">
     <aside class="learn-nav card" id="learn-nav"></aside>
     <div class="learn-content" id="learn-content"></div>
   </div>`;
@@ -123,6 +132,7 @@ function renderLearn(root) {
             <p class="learn-summary">${esc(topic.summary)}</p>
           </div>
           <div class="btn-row learn-head-actions">
+            <button class="btn small outline" id="learn-nav-toggle" title="Mostrar u ocultar la lista de temas">${icon("menu", 14)} ${navHidden ? "Mostrar temas" : "Ocultar temas"}</button>
             ${Session.isTeacher() ? `<button class="btn small outline" id="learn-doc-edit" title="Editar el texto y las imágenes de este tema en el panel docente">${icon("pencil", 14)} Editar tema</button>` : ""}
             <button class="btn small ${isRead ? "outline" : "primary"}" id="learn-mark">
               ${isRead ? icon("check-circle", 14) + " Leído" : "Marcar como leído"}
@@ -149,6 +159,24 @@ function renderLearn(root) {
           </div>` : ""}
       </div>`;
 
+    $("#learn-nav-toggle", host).addEventListener("click", () => {
+      navHidden = !navHidden;
+      try { localStorage.setItem("arperio_learn_nav_hidden", navHidden ? "1" : "0"); } catch (e) {}
+      $(".learn-layout", root).classList.toggle("nav-hidden", navHidden);
+      $("#learn-nav-toggle", host).innerHTML = icon("menu", 14) + (navHidden ? " Mostrar temas" : " Ocultar temas");
+      renderPager();
+    });
+    // Anterior / siguiente (útil con la lista oculta)
+    const renderPager = () => {
+      const flat = learnCategories().flatMap((c) => c.topics.map((t) => applyTopicOverride(t)));
+      const i = flat.findIndex((t) => t.id === activeTopicId);
+      let pg = $("#learn-pager", host);
+      if (!pg) { pg = html('<div class="learn-pager" id="learn-pager"></div>'); host.querySelector(".learn-topic").appendChild(pg); }
+      pg.style.display = navHidden ? "" : "none";
+      pg.innerHTML = `${i > 0 ? `<button class="btn small outline" data-pg="${esc(flat[i - 1].id)}">${icon("arrow-left", 14)} ${esc(flat[i - 1].title)}</button>` : "<span></span>"}
+        ${i < flat.length - 1 ? `<button class="btn small outline" data-pg="${esc(flat[i + 1].id)}">${esc(flat[i + 1].title)} ${icon("arrow-right", 14)}</button>` : ""}`;
+    };
+    renderPager();
     const markBtn = $("#learn-mark", host);
     markBtn.addEventListener("click", () => {
       Student.markTopicRead(topic.id);
@@ -179,6 +207,8 @@ function renderLearn(root) {
 
   // Galería e ilustraciones del docente: ampliar a pantalla completa (lightbox)
   $("#learn-content", root).addEventListener("click", (e) => {
+    const pg = e.target.closest("[data-pg]");
+    if (pg) { activeTopicId = pg.dataset.pg; paintNav(); paintTopic(); return; }
     const dia = e.target.closest("[data-diaview]");
     if (dia) {
       const fd = findTopic(activeTopicId);

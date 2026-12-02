@@ -1425,3 +1425,9 @@ hr.sep { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
   .ts-btn { min-width: 74px; flex: none; }
   .ts-outline, .ts-sec, .ts-where { display: none; }
 }
+
+/* Aprender: ocultar la lista de temas para leer a ancho completo */
+.learn-layout.nav-hidden { grid-template-columns: 1fr; }
+.learn-layout.nav-hidden .learn-nav { display: none; }
+.learn-pager { display: flex; justify-content: space-between; gap: 10px; margin-top: 18px; flex-wrap: wrap; }
+.learn-pager .btn { max-width: 48%; text-align: left; }
