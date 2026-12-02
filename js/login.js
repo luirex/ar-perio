@@ -39,15 +39,6 @@ function showLoginGate() {
       </div>
       <h2>Acceso del estudiante</h2>
       <p class="hint">Introduce el usuario y la contraseña que te dio tu docente.</p>
-      ${list.length ? `
-      <div class="lg-accounts" aria-label="Cuentas del curso">
-        ${list.map((a) => `
-        <button type="button" class="lg-acc" data-user="${esc(a.username)}" title="Elegir a ${esc(a.name)}">
-          <span class="lg-acc-av">${esc((a.name || a.username).trim().charAt(0).toUpperCase())}</span>
-          <span class="lg-acc-name">${esc(a.name)}</span>
-          <span class="hint">@${esc(a.username)}</span>
-        </button>`).join("")}
-      </div>` : ""}
       <form id="lg-form" autocomplete="on">
         <label class="field"><span>${icon("user", 14)} Usuario</span>
           <input class="input" id="lg-user" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Tu usuario">
