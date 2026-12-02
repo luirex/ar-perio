@@ -1088,6 +1088,13 @@ function teacherSettingsTab(body) {
         <button class="btn outline" id="set-import">${icon("upload", 15)} Importar JSON</button>
       </div>
     </div>
+    <div class="card pad" id="rec-card">
+      <h3 class="card-title">${icon("refresh-cw", 15)} Recuperar contenido</h3>
+      <p class="hint mb">Busca copias guardadas automáticamente en este navegador (se crean antes de cada
+      cambio que reduce el contenido y cada 10 minutos). Puedes restaurar una o descargarla.</p>
+      <button class="btn outline" id="rec-scan">${icon("zoom", 15)} Buscar copias</button>
+      <div id="rec-list" class="mt"></div>
+    </div>
     <div class="card pad">
       <h3 class="card-title">${icon("log-out", 15)} Sesión docente</h3>
       <p class="hint mb">Cierra la sesión docente en este navegador. Los estudiantes seguirán
@@ -1101,6 +1108,43 @@ function teacherSettingsTab(body) {
       <button class="btn outline" id="set-resetstudent">Reiniciar progreso del estudiante</button>
     </div>
   </div>`;
+  const summarize = (json) => {
+    try {
+      const d = JSON.parse(json), n = (v) => (Array.isArray(v) ? v.length : v && typeof v === "object" ? Object.keys(v).length : 0);
+      const imgs = Object.values(d.learnImages ?? {}).reduce((a, l) => a + (l?.length ?? 0), 0);
+      return `${n(d.topicOverrides)} temas editados · ${n(d.customTopics)} temas propios · ${imgs} fotos · ${n(d.diagramOverrides)} ilustraciones · ${n(d.customCases)} casos`;
+    } catch { return "contenido no legible"; }
+  };
+  $("#rec-scan", body).addEventListener("click", async () => {
+    const host = $("#rec-list", body);
+    host.innerHTML = '<p class="hint">Buscando…</p>';
+    const copies = await BigStore.listCopies();
+    const rows = [];
+    for (const c of copies) rows.push({ c, sum: summarize(await BigStore.readCopy(c.id)) });
+    host.innerHTML = rows.length ? rows.map(({ c, sum }, i) => `
+      <div class="card pad mb"><p class="strong">${esc(c.label)}</p>
+        <p class="hint">${c.ts && c.id !== "cur:content" ? new Date(c.ts).toLocaleString() + " · " : ""}${(c.size / 1024).toFixed(0)} KB · ${esc(sum)}</p>
+        <div class="btn-row mt">
+          ${c.id === "cur:content" ? "" : `<button class="btn small primary" data-rec-restore="${i}">Restaurar esta copia</button>`}
+          <button class="btn small outline" data-rec-dl="${i}">Descargar</button>
+        </div></div>`).join("") : '<p class="hint">No se encontraron copias en este navegador.</p>';
+    host.onclick = async (e) => {
+      const r = e.target.closest("[data-rec-restore]"), d = e.target.closest("[data-rec-dl]");
+      if (d) {
+        const val = await BigStore.readCopy(rows[+d.dataset.recDl].c.id);
+        const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([val], { type: "application/json" })); a.download = "ar-perio-copia.json"; a.click();
+        return;
+      }
+      if (!r) return;
+      if (!confirm("¿Restaurar esta copia? El contenido actual se guarda antes como copia, no se pierde.")) return;
+      const val = await BigStore.readCopy(rows[+r.dataset.recRestore].c.id);
+      if (!val) return;
+      BigStore.setRaw("arperio:content", val);
+      if (window.FB) FB.push("content", val);
+      Content.reload(); Bus.emit("content");
+      toast({ title: "Contenido restaurado" });
+    };
+  });
   $("#set-save", body).addEventListener("click", () => {
     const v = $("#set-code", body).value.trim();
     if (!v) { alert("El código no puede quedar vacío."); return; }

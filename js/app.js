@@ -189,6 +189,7 @@ document.addEventListener("DOMContentLoaded", () => {
       App.openMobileMenu(items);
     }
   });
+  BigStore.onFail = () => toast({ title: "No se pudo guardar en este navegador", description: "Tus últimos cambios podrían no conservarse al recargar. Exporta el contenido (Ajustes) y revisa el espacio/permisos del navegador.", variant: "destructive" });
   // El contenido con fotos se carga de IndexedDB antes del primer pintado
   BigStore.ready.then(() => { try { Content.reload(); RadioBank.reload(); } catch (e) { console.error(e); } App.render(); });
   // Puerta de acceso: si el docente creó cuentas y nadie ha entrado aún

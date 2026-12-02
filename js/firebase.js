@@ -73,8 +73,12 @@
   function lget(key) { return BigStore.isBig(key) ? BigStore.get(key) : localStorage.getItem(PREFIX + key); }
   function lset(key, v) { if (BigStore.isBig(key)) BigStore.set(key, v); else localStorage.setItem(PREFIX + key, v); }
   function ldel(key) { if (BigStore.isBig(key)) BigStore.del(key); else localStorage.removeItem(PREFIX + key); }
-  function getMeta(key) { return +localStorage.getItem(META + key) || 0; }
-  function setMeta(key, ts) { try { localStorage.setItem(META + key, String(ts)); } catch (e) {} }
+  // La marca de tiempo se guarda también en memoria: con el navegador lleno setItem falla y la marca
+  // quedaba vieja, y entonces la copia de la nube (más antigua) pisaba lo que el docente acababa de escribir.
+  var metaMem = {};
+  function getMeta(key) { return metaMem[key] !== undefined ? metaMem[key] : (+localStorage.getItem(META + key) || 0); }
+  function setMeta(key, ts) { metaMem[key] = ts; try { localStorage.setItem(META + key, String(ts)); } catch (e) {} }
+  function delMeta(key) { delete metaMem[key]; try { localStorage.removeItem(META + key); } catch (e) {} }
   function docId(key, i) { return key.replace(/:/g, '~') + '__' + i; }
 
   /* Contenido por clase: la clave local 'content' / 'radiobank' se guarda en la nube como
@@ -246,6 +250,7 @@
   function applyRemote(rk) {
     var p = parseRemote(rk), key = p.base;
     if (SHARED_KEYS[key] && p.cls !== (FB.ctx || '')) return;   // contenido de otra clase (solo el administrador lo recibe)
+    if (pending[key] || timers[key]) return;   // hay cambios locales sin enviar: lo local manda
     var r = assemble(rk);
     if (!r || r.ts <= getMeta(key)) return;
     try { JSON.parse(r.data); } catch (e) { return; }
@@ -373,7 +378,7 @@
           // Antes de descartar la caché se conserva una copia del contexto al que pertenece
           var cur = lget(k);
           if (cur && haveCtx !== null && FB.admin) stashPut(haveCtx, k, cur);
-          ldel(k); localStorage.removeItem(META + k);
+          ldel(k); delMeta(k);
           var st = (wantCtx !== null && FB.admin) ? stashGet(wantCtx, k) : null;
           if (st) lset(k, st);   // recupera lo guardado antes para este perfil
         });
@@ -567,7 +572,7 @@
       rm.forEach(function (k) { localStorage.removeItem(k); });
       localStorage.removeItem(ROLE_KEY);
       if (FB.ctx) {   // contenido de una clase: se quita del dispositivo (el general del administrador se conserva)
-        Object.keys(SHARED_KEYS).forEach(function (k) { ldel(k); localStorage.removeItem(META + k); });
+        Object.keys(SHARED_KEYS).forEach(function (k) { ldel(k); delMeta(k); });
         localStorage.setItem(STAMP_KEY, 'none');
         try { Content.reload(); RadioBank.reload(); } catch (e) {}
       }
@@ -765,7 +770,7 @@
         try {
           if (r) { lset(k, r.data); setMeta(k, r.ts); }
           else if (st) { lset(k, st); FB.push(k, st); }   // recupera la copia local y la sube
-          else { ldel(k); localStorage.removeItem(META + k); }
+          else { ldel(k); delMeta(k); }
         } catch (e) {}
         refreshModel(k);
       });
