@@ -82,6 +82,7 @@ function renderProgress(root) {
       ${statCard("Desafíos superados", `${stats.uniqueChallenges}`, "award")}
       ${statCard("Casos resueltos", `${stats.uniqueCases}`, "stethoscope")}
       ${statCard("Llenado perio.", stats.chartTries ? `${stats.chartTries}${stats.chartBest !== null ? ` · mejor ${stats.chartBest}` : ""}` : "—", "clipboard-list")}
+      ${statCard("Ficha en línea", (s.onlineChart?.opens ?? 0) ? `${s.onlineChart.opens} usos · ${fmtTime(s.onlineChart.seconds)}` : "—", "clipboard-list")}
       ${statCard("Precisión en quizzes", stats.quizAcc !== null ? `${Math.round(stats.quizAcc * 100)} %` : "—", "list-checks")}
       ${statCard("Tiempo de práctica", fmtTime(stats.practiceSeconds), "clock")}
     </div>

@@ -1,6 +1,6 @@
 /* AR PERIO — views/perio.js · Módulo 4: periodontograma interactivo.
  * Dos vistas: «Diente 11» (odontograma individual enlazado a la simulación 3D)
- * y «Boca completa» (llenado de la ficha FDI a 32 dientes, con ejercicios). */
+ * y «Ficha en línea» (periodontalchart-online incrustada). */
 
 let _perioTab = "tooth11"; // memoria de la pestaña activa entre visitas
 
@@ -11,14 +11,15 @@ function renderPerio(root) {
         <button class="pf-tab ${_perioTab === "tooth11" ? "active" : ""}" data-tab="tooth11" role="tab">
           ${icon("zoom", 15)} Diente 11
           <span class="pf-tab-sub">odontograma individual</span></button>
-        <button class="pf-tab ${_perioTab === "full" ? "active" : ""}" data-tab="full" role="tab">
-          ${icon("clipboard-list", 15)} Boca completa
-          <span class="pf-tab-sub">llenado de la ficha · ejercicios</span></button>
+        <button class="pf-tab ${_perioTab === "online" ? "active" : ""}" data-tab="online" role="tab">
+          ${icon("clipboard-list", 15)} Ficha en línea
+          <span class="pf-tab-sub">periodontalchart-online</span></button>
       </div>
       <div id="perio-body"></div>`;
     const body = $("#perio-body", root);
     if (subCleanup) { try { subCleanup(); } catch (e) { console.warn(e); } subCleanup = null; }
-    subCleanup = _perioTab === "full" ? (renderPerioFull(body) || null) : (renderPerioTooth11(body) || null);
+    subCleanup = _perioTab === "online" ? (renderPerioOnline(body) || null)
+      : (renderPerioTooth11(body) || null);
   };
   let subCleanup = null;
   root.addEventListener("click", (e) => {
@@ -181,14 +182,6 @@ function renderPerioTooth11(root) {
           <hr class="sep">
           <div id="perio-site-editor"></div>
         </div>
-        <div class="card pad">
-          <h3 class="card-title primary">${icon("clipboard-list", 15)} Boca completa</h3>
-          <p class="hint">El mismo registro, extendido a la dentición completa (FDI 32 dientes):
-          practica el <b>llenado del periodontograma</b> con cabecera de paciente,
-          índices en vivo, interpretación, exportación CSV, impresión y ejercicios
-          corregidos (hoja del examinador y dictado por cuadrante).</p>
-          <div class="btn-row"><button class="btn small primary" data-tab="full">${icon("arrow-right", 14)} Abrir boca completa</button></div>
-        </div>
       </aside>
     </div>`;
 
@@ -246,4 +239,81 @@ function renderPerioTooth11(root) {
   paint();
   const off = Bus.on("perio", () => paint());
   return () => Bus.off("perio", off);
+}
+
+
+/* ---- Ficha en línea (periodontalchart-online.com) incrustada ----
+ * La página es de otro sitio: la app NO puede leer lo que el estudiante escribe dentro de ella.
+ * Sí registra, sin salir de la app: aperturas, tiempo activo y veces que el estudiante interactúa
+ * (hace clic dentro de la ficha). Si el sitio no permite incrustarse, se ofrece abrirla en una ventana
+ * aparte y se mide el tiempo que esa ventana permanece abierta. */
+const ONLINE_CHART_URL = "https://www.periodontalchart-online.com/?lang=es";
+
+function renderPerioOnline(root) {
+  let seconds = 0, interactions = 0, popup = null, popupSecs = 0;
+  let lastTick = Date.now(), hoverFrame = false;
+  root.innerHTML = `
+    <div class="card pad">
+      <div class="pf-online-head">
+        <div>
+          <h3 class="card-title">${icon("clipboard-list", 15)} Ficha en línea · Periodontal Chart Online</h3>
+          <p class="hint">Herramienta externa (Universidad de Berna / perio-tools.com) cargada dentro de la app.
+          La app registra tu uso (aperturas, tiempo e interacciones) pero <b>no</b> lee lo que escribas en ella.
+          No ingreses datos reales de pacientes.</p>
+        </div>
+        <div class="btn-row">
+          <button class="btn small outline" id="po-reload">${icon("refresh-cw", 14)} Recargar</button>
+          <button class="btn small outline" id="po-pop">${icon("maximize", 14)} Abrir en ventana</button>
+        </div>
+      </div>
+      <p class="hint small" id="po-stats"></p>
+    </div>
+    <div class="pf-online-frame card">
+      <iframe id="po-frame" title="Periodontal Chart Online" src="${ONLINE_CHART_URL}"
+        allow="microphone; fullscreen; clipboard-write" referrerpolicy="no-referrer"
+        sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads allow-modals"></iframe>
+    </div>
+    <p class="hint small mt">¿Ves la página en blanco o «se negó a conectar»? Ese sitio no permite mostrarse dentro de otras páginas:
+    usa <b>Abrir en ventana</b> y la app seguirá contando tu tiempo mientras esa ventana esté abierta.</p>`;
+  const frame = $("#po-frame", root), stats = $("#po-stats", root);
+
+  Student.logOnlineChart({ opens: 1 });
+  const paintStats = () => {
+    const o = Student.data.onlineChart ?? { opens: 0, seconds: 0, interactions: 0 };
+    stats.textContent = `Tu uso acumulado: ${o.opens} aperturas · ${fmtTime(o.seconds + seconds + popupSecs)} · ${o.interactions + interactions} interacciones`;
+  };
+  paintStats();
+
+  // Tiempo activo: pestaña visible y (ratón sobre la ficha o foco dentro de ella)
+  const tick = setInterval(() => {
+    const now = Date.now(), dt = Math.round((now - lastTick) / 1000); lastTick = now;
+    if (document.visibilityState === "visible" && (hoverFrame || document.activeElement === frame)) seconds += dt;
+    if (popup) { if (popup.closed) { popup = null; } else popupSecs += dt; }
+    paintStats();
+  }, 1000);
+  const onEnter = () => { hoverFrame = true; }, onLeave = () => { hoverFrame = false; };
+  frame.addEventListener("mouseenter", onEnter); frame.addEventListener("mouseleave", onLeave);
+  // Un clic dentro del iframe mueve el foco a él: la ventana «pierde el foco» y el activo es el iframe
+  const onBlur = () => { setTimeout(() => { if (document.activeElement === frame) interactions++; }, 0); };
+  window.addEventListener("blur", onBlur);
+
+  $("#po-reload", root).addEventListener("click", () => { frame.src = ONLINE_CHART_URL; });
+  $("#po-pop", root).addEventListener("click", () => {
+    const w = window.open(ONLINE_CHART_URL, "arperio_online_chart", "width=1200,height=800");
+    if (!w) { toast({ title: "El navegador bloqueó la ventana", description: "Permite ventanas emergentes para este sitio.", variant: "destructive" }); return; }
+    popup = w; interactions++;
+  });
+
+  const flush = () => {
+    if (seconds || popupSecs || interactions) Student.logOnlineChart({ seconds: seconds + popupSecs, interactions });
+    seconds = 0; popupSecs = 0; interactions = 0;
+  };
+  const onHide = () => { if (document.visibilityState === "hidden") flush(); };
+  document.addEventListener("visibilitychange", onHide);
+  window.addEventListener("pagehide", flush);
+  return () => {
+    clearInterval(tick); window.removeEventListener("blur", onBlur);
+    document.removeEventListener("visibilitychange", onHide); window.removeEventListener("pagehide", flush);
+    flush();
+  };
 }

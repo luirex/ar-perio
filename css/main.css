@@ -1434,3 +1434,8 @@ hr.sep { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
 
 /* Respeta los saltos de línea (Enter) escritos por el docente */
 .learn-p, .learn-note, .kv-row .v, .learn-list li, .table td { white-space: pre-line; }
+
+/* Ficha en línea incrustada */
+.pf-online-head { display: flex; justify-content: space-between; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
+.pf-online-frame { padding: 0; overflow: hidden; margin-top: 12px; }
+.pf-online-frame iframe { display: block; width: 100%; height: calc(100vh - 250px); min-height: 520px; border: 0; background: #fff; }

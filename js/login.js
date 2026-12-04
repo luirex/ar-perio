@@ -39,12 +39,12 @@ function showLoginGate() {
       </div>
       <h2>Acceso del estudiante</h2>
       <p class="hint">Introduce el usuario y la contraseña que te dio tu docente.</p>
-      <form id="lg-form" autocomplete="on">
+      <form id="lg-form" autocomplete="off">
         <label class="field"><span>${icon("user", 14)} Usuario</span>
-          <input class="input" id="lg-user" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Tu usuario">
+          <input class="input" id="lg-user" name="ap-u-lg" autocomplete="off" readonly onfocus="this.removeAttribute('readonly')" autocapitalize="none" spellcheck="false" placeholder="Tu usuario">
         </label>
         <label class="field"><span>${icon("lock", 14)} Contraseña</span>
-          <input class="input" id="lg-pass" type="password" autocomplete="current-password" placeholder="Tu contraseña">
+          <input class="input" id="lg-pass" name="ap-p-lg" type="password" autocomplete="new-password" readonly onfocus="this.removeAttribute('readonly')" placeholder="Tu contraseña">
         </label>
         <p class="tl-error" id="lg-error"></p>
         <button class="btn primary block" type="submit">${icon("arrow-right", 15)} Entrar</button>
@@ -204,12 +204,12 @@ function showTeacherLogin() {
       </div>
       <h2>Acceso del docente</h2>
       <p class="hint">Entra con el correo y la contraseña de tu cuenta de docente.</p>
-      <form id="tg-form" autocomplete="on">
+      <form id="tg-form" autocomplete="off">
         <label class="field"><span>${icon("user", 14)} Correo</span>
-          <input class="input" id="tg-email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="tu.correo@institucion.edu">
+          <input class="input" id="tg-email" name="ap-u-tg" type="email" autocomplete="off" readonly onfocus="this.removeAttribute('readonly')" autocapitalize="none" spellcheck="false" placeholder="tu.correo@institucion.edu">
         </label>
         <label class="field"><span>${icon("lock", 14)} Contraseña</span>
-          <input class="input" id="tg-pass" type="password" autocomplete="current-password" placeholder="Tu contraseña">
+          <input class="input" id="tg-pass" name="ap-p-tg" type="password" autocomplete="new-password" readonly onfocus="this.removeAttribute('readonly')" placeholder="Tu contraseña">
         </label>
         <p class="tl-error" id="tg-error"></p>
         <button class="btn primary block" type="submit">${icon("arrow-right", 15)} Entrar</button>

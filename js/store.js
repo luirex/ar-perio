@@ -314,6 +314,7 @@ const _studentDef = {
   quizResults: [],       // {topicId, categoryId, correct, total, at}
   chartResults: [],      // {exerciseId, mode, region, score, seconds, detail, at} · práctica de llenado
   readTopics: [],
+  onlineChart: { opens: 0, seconds: 0, interactions: 0, lastAt: 0 },   // uso de la ficha en línea (periodontalchart-online)
   errorCounts: {},
   activeSession: null,
 };
@@ -349,6 +350,13 @@ const Student = {
   saveQuizResult(r) { this.data.quizResults.push(r); this.save(); },
   /** Resultado de un ejercicio de llenado del periodontograma a boca completa. */
   saveChartResult(r) { this.data.chartResults = [...(this.data.chartResults ?? []).slice(-49), { ...r, id: rid(), at: Date.now() }]; this.save(); Bus.emit("student"); },
+  /** Registra el uso de la ficha en línea incrustada (sin salir de la app). */
+  logOnlineChart({ opens = 0, seconds = 0, interactions = 0 } = {}) {
+    const o = this.data.onlineChart ?? { opens: 0, seconds: 0, interactions: 0, lastAt: 0 };
+    this.data.onlineChart = { opens: o.opens + opens, seconds: o.seconds + seconds, interactions: o.interactions + interactions, lastAt: Date.now() };
+    this.save();
+    Bus.emit("student");
+  },
   markTopicRead(topicId) {
     if (!this.data.readTopics.includes(topicId)) {
       this.data.readTopics.push(topicId);

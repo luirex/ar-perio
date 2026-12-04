@@ -14,7 +14,7 @@ const LAYER_LABELS = {
     diente: "Diente",
     esmalte: "Esmalte",
     dentina: "Dentina",
-    raiz: "Raíz",
+    raiz: "Cemento radicular",
     pulpa: "Pulpa",
     encia: "Encía",
     ligamento: "Ligamento periodontal",
